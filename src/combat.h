@@ -22,6 +22,20 @@ int combatSave(File* stream);
 bool _combat_safety_invalidate_weapon(Object* attacker, Object* weapon, HitMode hitMode, Object* defender, int* safeDistancePtr);
 bool _combatTestIncidentalHit(Object* attacker, Object* defender, Object* attackerFriend, Object* weapon);
 Object* _combat_whose_turn();
+// Critters taking part in the fight, 0 out of combat.
+int combatGetCombatantCount();
+void combatSetBlocked(bool blocked);
+bool combatIsBlocked();
+Object* combatGetLastTarget(Object* attacker);
+Object* combatGetLastAttacker(Object* target);
+void combatSetHitChanceMax(int percentage);
+void combatSetBaseHitChanceMod(int maxPercentage, int mod);
+void combatSetCritterHitChanceMod(Object* critter, int maxPercentage, int mod);
+void combatSetKnockbackMod(Object* object, int type, double value, int mode);
+void combatRemoveKnockbackMod(Object* object, int mode);
+int combatCalcKnockbackMod(int knockValue, int damage, Object* weapon, Object* attacker, Object* target);
+void combatSetSpraySettings(int centerMult, int centerDiv, int targetMult, int targetDiv);
+void combatResetSpraySettings();
 void _combat_data_init(Object* obj);
 Object* aiInfoGetFriendlyDead(Object* obj);
 int aiInfoSetFriendlyDead(Object* a1, Object* a2);
@@ -37,7 +51,9 @@ void _combat(CombatStartData* csd);
 void attackInit(Attack* attack, Object* attacker, Object* defender, HitMode hitMode, HitLocation hitLocation);
 int _combat_attack(Object* attacker, Object* defender, HitMode hitMode, HitLocation hitLocation);
 int _combat_bullet_start(const Object* attacker, const Object* target);
-void _compute_explosion_on_extras(Attack* attack, bool isFromAttacker, bool isGrenade, bool noDamage);
+// [hookEvent] is the HOOK_ONEXPLOSION event type: 0 explosion, 1 check without damage (for example a
+// dropped active explosive), -1 does not run the hook (AI weapon assessment).
+void _compute_explosion_on_extras(Attack* attack, bool isFromAttacker, bool isGrenade, bool noDamage, int hookEvent = 0);
 int _determine_to_hit(Object* a1, Object* a2, HitLocation hitLocation, HitMode hitMode);
 int _determine_to_hit_no_range(Object* attacker, Object* defender, HitLocation hitLocation, HitMode hitMode, unsigned char* a5);
 int _determine_to_hit_from_tile(Object* attacker, int tile, Object* defender, HitLocation hitLocation, HitMode hitMode);

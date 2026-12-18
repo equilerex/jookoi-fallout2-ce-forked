@@ -350,8 +350,19 @@ void showDamageToObject(Object* defender, int damage, int flags, Object* weapon,
     AnimationType anim = FrmId(defender).animationType();
     if (!critterIsProne(defender)) {
         if ((flags & DAM_DEAD) != DAM_NONE) {
-            anim = pickDeathAnim(attacker, defender, weapon, damage, attackerAnimation, hitFromFront);
-            scriptHooks_DeathAnim(attacker, defender, weapon, damage, &anim);
+            int weaponPid = weapon != nullptr ? weapon->pid : -1;
+            Object* hookWeapon = nullptr;
+            if (scriptHooks_DeathAnimWeapon(attacker, defender, weapon, damage, &weaponPid)) {
+                // A temporary weapon of the chosen kind, so the engine picks its animation.
+                if (objectCreateWithProtoId(&hookWeapon, ProtoId(weaponPid)) == -1) {
+                    hookWeapon = nullptr;
+                }
+            }
+            anim = pickDeathAnim(attacker, defender, hookWeapon != nullptr ? hookWeapon : weapon, damage, attackerAnimation, hitFromFront);
+            scriptHooks_DeathAnim(attacker, defender, weaponPid, damage, &anim);
+            if (hookWeapon != nullptr) {
+                objectDestroy(hookWeapon, nullptr);
+            }
 
             if (anim != ANIM_FIRE_DANCE) {
                 if (knockbackDistance != 0 && (anim == ANIM_FALL_FRONT || anim == ANIM_FALL_BACK)) {
@@ -2054,7 +2065,7 @@ int _compute_dmg_damage(int min, int max, Object* obj, int* knockbackDistancePtr
 
     if (knockbackDistancePtr != nullptr) {
         if ((obj->flags & OBJECT_MULTIHEX) == OBJECT_NONE && damageType != DAMAGE_TYPE_ELECTRICAL) {
-            *knockbackDistancePtr = damage / 10;
+            *knockbackDistancePtr = combatCalcKnockbackMod(10, damage, nullptr, nullptr, obj);
         }
     }
 
@@ -2184,7 +2195,7 @@ int actionPush(Object* obj, Object* target)
 // 0x413970
 int _action_can_talk_to(Object* obj, Object* target)
 {
-    if (pathfinderFindPath(obj, obj->tile, target->tile, nullptr, 0, _obj_sight_blocking_at) == 0) {
+    if (pathfinderFindPath(obj, obj->tile, target->tile, nullptr, 0, objectSightBlockingAtHooked) == 0) {
         return -1;
     }
 

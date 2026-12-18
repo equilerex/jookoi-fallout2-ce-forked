@@ -38,6 +38,7 @@
 #include "skill.h"
 #include "stat.h"
 #include "svga.h"
+#include "test_agent.h"
 #include "text_object.h"
 #include "tile.h"
 
@@ -1213,6 +1214,8 @@ static void aiFinishMovement(Object* critter)
 // 0x428868 ai_run_away
 static void _ai_run_away(Object* a1, Object* a2)
 {
+    testAgentHandleFlee(a1);
+
     if (a2 == nullptr) {
         a2 = gDude;
     }
@@ -1575,6 +1578,8 @@ static int aiFindAttackers(Object* critter, Object* (&targets)[4])
             }
         }
     }
+
+    scriptHooks_FindTarget(critter, targets);
 
     return 0;
 }
@@ -2019,7 +2024,7 @@ static Object* _ai_best_weapon(Object* attacker, Object* weapon1, Object* weapon
         avgDamage1 = (maxDamage + minDamage) / 2;
         if (weaponGetDamageRadius(weapon1, HIT_MODE_RIGHT_WEAPON_PRIMARY) > 0 && defender != nullptr) {
             attack.weapon = weapon1;
-            _compute_explosion_on_extras(&attack, 0, weaponIsGrenade(weapon1), 1);
+            _compute_explosion_on_extras(&attack, 0, weaponIsGrenade(weapon1), 1, -1);
             avgDamage1 *= attack.extrasLength + 1;
         }
 
@@ -2064,7 +2069,7 @@ static Object* _ai_best_weapon(Object* attacker, Object* weapon1, Object* weapon
         avgDamage2 = (maxDamage + minDamage) / 2;
         if (weaponGetDamageRadius(weapon2, HIT_MODE_RIGHT_WEAPON_PRIMARY) > 0 && defender != nullptr) {
             attack.weapon = weapon2;
-            _compute_explosion_on_extras(&attack, 0, weaponIsGrenade(weapon2), 1);
+            _compute_explosion_on_extras(&attack, 0, weaponIsGrenade(weapon2), 1, -1);
             avgDamage2 *= attack.extrasLength + 1;
         }
 
@@ -2202,7 +2207,8 @@ Object* _ai_search_inven_weap(Object* critter, bool checkRequiredActionPoints, O
             }
         }
 
-        bestWeapon = _ai_best_weapon(critter, bestWeapon, weapon, defender);
+        Object* defaultBest = _ai_best_weapon(critter, bestWeapon, weapon, defender);
+        bestWeapon = scriptHooks_BestWeapon(critter, bestWeapon, weapon, defender, defaultBest);
     }
 
     return bestWeapon;
@@ -2613,7 +2619,7 @@ static int _ai_move_steps_closer(Object* critter, Object* target, int actionPoin
 
     if (pathfinderFindPath(critter, critter->tile, target->tile, nullptr, 0, _obj_blocking_at) == 0) {
         _moveBlockObj = nullptr;
-        if (pathfinderFindPath(critter, critter->tile, target->tile, nullptr, 0, _obj_ai_blocking_at) == 0
+        if (pathfinderFindPath(critter, critter->tile, target->tile, nullptr, 0, objectAiBlockingAtHooked) == 0
             && _moveBlockObj != nullptr
             && ProtoId(_moveBlockObj).objectType() == OBJ_TYPE_CRITTER) {
             if (shouldUnhide) {
@@ -2838,7 +2844,7 @@ static bool _cai_attackWouldIntersect(Object* attacker, Object* defender, Object
     }
 
     Object* object = nullptr;
-    _make_straight_path_func(attacker, attacker->tile, defender->tile, nullptr, &object, 32, _obj_shoot_blocking_at);
+    _make_straight_path_func(attacker, attacker->tile, defender->tile, nullptr, &object, 32, objectShootBlockingAtHooked);
     if (object != attackerFriend) {
         if (!_combatTestIncidentalHit(attacker, defender, attackerFriend, weapon)) {
             return false;

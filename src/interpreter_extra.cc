@@ -47,6 +47,7 @@
 #include "skill.h"
 #include "stat.h"
 #include "svga.h"
+#include "test_agent.h"
 #include "text_object.h"
 #include "tile.h"
 #include "trait.h"
@@ -376,6 +377,10 @@ static int gGameDialogReactionOrFidget;
 static void scriptPredefinedError(Program* program, const char* name, int error)
 {
     debugPrint("Script Error: %s: op_%s: %s", program->name, name, _dbg_error_strs[error]);
+
+    char message[260];
+    snprintf(message, sizeof(message), "op_%s: %s", name, _dbg_error_strs[error]);
+    testAgentHandleScriptError(message);
 }
 
 // 0x45400C int_debug
@@ -391,6 +396,7 @@ static void scriptError(const char* format, ...)
     va_end(argptr);
 
     debugPrint("%s", string);
+    testAgentHandleScriptError(string);
 }
 
 // 0x45404C scripts_tile_is_visible
@@ -1156,7 +1162,7 @@ static void opGetLocalVar(Program* program)
 
     ProgramValue value;
     value.opcode = VALUE_TYPE_INT;
-    value.integerValue = -1;
+    value.integerValue = 0;
 
     scriptContextGetLocalVar(program, data, value);
 
@@ -1182,7 +1188,7 @@ static void opGetMapVar(Program* program)
     ProgramValue value;
     if (mapGetGlobalVar(data, value) == -1) {
         value.opcode = VALUE_TYPE_INT;
-        value.integerValue = -1;
+        value.integerValue = 0;
     }
 
     programStackPushValue(program, value);
@@ -1230,8 +1236,9 @@ static void opSetGlobalVar(Program* program)
             gameSetGlobalPointer(variable, value.pointerValue);
             gameSetGlobalVar(variable, 0);
         } else {
+            int newValue = scriptHooks_SetGlobalVar(variable, value.integerValue);
             gameSetGlobalPointer(variable, nullptr);
-            gameSetGlobalVar(variable, value.integerValue);
+            gameSetGlobalVar(variable, newValue);
         }
     } else {
         scriptError("\nScript Error: %s: op_set_global_var: no global vars found!", program->name);
@@ -1813,10 +1820,30 @@ static void opObjectCanSeeObject(Program* program)
                 if (perceptionResult == PERCEPTION_FORCE) {
                     canSee = true;
                 } else if (perceptionResult == PERCEPTION_IN_RANGE) {
-                    Object* obstacle = nullptr;
-                    _make_straight_path(object1, object1->tile, object2->tile, nullptr, &obstacle, 16);
-                    if (obstacle == object2) {
-                        canSee = true;
+                    int shootThruFix = 0;
+                    configGetInt(&gSfallConfig, SFALL_CONFIG_MISC_KEY, "ObjCanSeeObj_ShootThru_Fix", &shootThruFix, 0);
+                    if (shootThruFix != 0) {
+                        Object* source = object1;
+                        Object* obstacle = nullptr;
+                        while (source != nullptr) {
+                            obstacle = nullptr;
+                            _make_straight_path_func(source, source->tile, object2->tile, nullptr, &obstacle, 32, _obj_shoot_blocking_at);
+                            if (obstacle == nullptr || obstacle == object2) {
+                                canSee = true;
+                                break;
+                            }
+                            if (FrmId(obstacle).objectType() == OBJ_TYPE_CRITTER && obstacle != source) {
+                                source = obstacle;
+                                continue;
+                            }
+                            break;
+                        }
+                    } else {
+                        Object* obstacle = nullptr;
+                        _make_straight_path(object1, object1->tile, object2->tile, nullptr, &obstacle, 16);
+                        if (obstacle == object2) {
+                            canSee = true;
+                        }
                     }
                 }
             }
@@ -4921,6 +4948,10 @@ static void opTerminateCombat(Program* program)
 static void opDebugMessage(Program* program)
 {
     char* string = programStackPopString(program);
+
+    if (string != nullptr && testAgentHandleDebugMessage(string)) {
+        return;
+    }
 
     if (string != nullptr && settings.debug.show_script_messages) {
         debugPrint("\n%s", string);

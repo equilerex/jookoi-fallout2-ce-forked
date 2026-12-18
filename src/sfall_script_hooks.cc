@@ -17,6 +17,7 @@
 #include "random.h"
 #include "scripts.h"
 #include "skill.h"
+#include "test_agent.h"
 #include "worldmap.h"
 
 #include <assert.h>
@@ -38,6 +39,7 @@ struct ScriptHook {
 };
 
 static std::vector<ScriptHook> scriptHooks[HOOK_COUNT];
+static std::vector<ScriptHook> scriptHooksSpec[HOOK_COUNT];
 
 constexpr size_t MAX_HOOK_CALL_DEPTH = 8;
 
@@ -158,6 +160,46 @@ int ScriptHookCall::numReturnValues() const { return _numRetVals; }
 int ScriptHookCall::numScriptReturnValues() const { return _scriptRetVals; }
 HookType ScriptHookCall::hookType() const { return _hookType; }
 
+// Integers as numbers, objects as their proto id (-1 for none), strings quoted.
+static std::string hookValueToJson(const ScriptHookValue& value)
+{
+    if (value.isString()) {
+        std::string text = "\"";
+        for (const char* c = value.asString(); c != nullptr && *c != '\0'; c++) {
+            if (*c == '"' || *c == '\\') {
+                text += '\\';
+            }
+            text += static_cast<unsigned char>(*c) < 32 ? ' ' : *c;
+        }
+        return text + "\"";
+    }
+
+    if (value.isPointer()) {
+        Object* object = value.asObject();
+        return object != nullptr ? "{\"pid\":" + std::to_string(object->pid) + "}" : "null";
+    }
+
+    return std::to_string(value.asInt());
+}
+
+void ScriptHookCall::reportToTestAgent() const
+{
+    std::string args = "[";
+    for (int index = 0; index < _numArgs; index++) {
+        args += (index > 0 ? "," : "") + hookValueToJson(_args[index]);
+    }
+    args += "]";
+
+    std::string returns = "[";
+    for (int index = 0; index < _numRetVals; index++) {
+        returns += (index > 0 ? "," : "") + hookValueToJson(_retVals[index]);
+    }
+    returns += "]";
+
+    int scriptCount = static_cast<int>(scriptHooks[_hookType].size() + scriptHooksSpec[_hookType].size());
+    testAgentHandleHook(static_cast<int>(_hookType), scriptCount, args.c_str(), returns.c_str());
+}
+
 void ScriptHookCall::call()
 {
     if (_callStack.size() == MAX_HOOK_CALL_DEPTH) {
@@ -174,6 +216,18 @@ void ScriptHookCall::call()
         programExecuteProcedure(hook.program, hook.procedureIndex);
     }
 
+    const auto& specHooksOfType = scriptHooksSpec[_hookType];
+    for (size_t i = 0; i < specHooksOfType.size(); ++i) {
+        const auto& hook = specHooksOfType[i];
+        _scriptArgs = 0;
+        _scriptRetVals = 0;
+        programExecuteProcedure(hook.program, hook.procedureIndex);
+    }
+
+    if (testAgentIsActive()) {
+        reportToTestAgent();
+    }
+
     assert(_callStack.back() == this);
     _callStack.pop_back();
 }
@@ -186,29 +240,36 @@ ProgramValue ScriptHookCall::getNextArgFromScript(Program* program)
     return _args[_scriptArgs++].toProgramValue(program);
 }
 
-bool scriptHooksRegister(Program* program, const HookType hookType, const int procedureIndex)
+bool scriptHooksRegister(Program* program, const HookType hookType, const int procedureIndex, const bool spec)
 {
     assert(program != nullptr && hookType >= 0 && hookType < HOOK_COUNT && procedureIndex >= 0 && procedureIndex < program->procedureCount());
 
     auto& hooksByType = scriptHooks[hookType];
+    auto& specHooksByType = scriptHooksSpec[hookType];
     const bool isUnregisterRequest = procedureIndex == 0;
-    // Check for existing registration.
-    for (auto it = hooksByType.begin(); it != hooksByType.end(); ++it) {
-        if (it->program == program) {
-            if (isUnregisterRequest) {
-                hooksByType.erase(it);
-                return true; // unregister success
+    // As in sfall, a script has one entry per hook. Registering again changes
+    // nothing, procedure 0 removes the entry.
+    for (auto* hooks : { &hooksByType, &specHooksByType }) {
+        for (auto it = hooks->begin(); it != hooks->end(); ++it) {
+            if (it->program == program) {
+                if (isUnregisterRequest) {
+                    hooks->erase(it);
+                }
+                return true;
             }
-            // Skip: no more than 1 procedure in a script for a given hook type.
-            return false; // register fail
         }
     }
     if (isUnregisterRequest) {
-        return false; // unregister fail
+        // Unregistering a hook that is not currently registered is a silent no-op in sfall.
+        return true;
     }
 
-    // Put new hooks to beginning, because we want to iterate them in reverse.
-    hooksByType.emplace(hooksByType.begin(), ScriptHook { program, procedureIndex });
+    // Normal hooks run LIFO (iterated in reverse); spec hooks run FIFO after normal hooks.
+    if (spec) {
+        specHooksByType.push_back(ScriptHook { program, procedureIndex });
+    } else {
+        hooksByType.push_back(ScriptHook { program, procedureIndex });
+    }
     return true; // register success
 }
 
@@ -251,6 +312,9 @@ static void scriptHooksClear()
     for (auto& hooks : scriptHooks) {
         hooks.clear();
     }
+    for (auto& hooks : scriptHooksSpec) {
+        hooks.clear();
+    }
 }
 
 bool scriptHooksInit()
@@ -266,6 +330,24 @@ void scriptHooksReset()
 void scriptHooksExit()
 {
     scriptHooksClear();
+}
+
+int scriptHooks_SetGlobalVar(GameGlobalVar var, int value)
+{
+    if (!gGameLoaded || scriptHooks[HOOK_SETGLOBALVAR].empty() || !globalVariableIsValid(var)) {
+        return value;
+    }
+
+    // A callback can set globals without directly reentering this hook.
+    const auto* currentHook = ScriptHookCall::current();
+    if (currentHook != nullptr && currentHook->hookType() == HOOK_SETGLOBALVAR) {
+        return value;
+    }
+
+    ScriptHookCall hook(HOOK_SETGLOBALVAR, 1, { var, value });
+    hook.call();
+
+    return hook.numReturnValues() != 0 ? hook.getReturnValueAt(0).asInt() : value;
 }
 
 /*
@@ -689,6 +771,41 @@ int scriptHooks_MoveCost(Object* critter, int distance, int actionPoints)
     return hook.getReturnValueAt(0).asInt();
 }
 
+static Object* runHexBlockingHook(HookType hookType, Object* excludeObj, int tile, MapElevation elevation, Object* blockingObj)
+{
+    if (scriptHooks[hookType].empty() && scriptHooksSpec[hookType].empty()) {
+        return blockingObj;
+    }
+
+    ScriptHookCall hook(hookType, 1, { excludeObj, tile, static_cast<int>(elevation), blockingObj });
+    hook.call();
+
+    if (hook.numReturnValues() <= 0) {
+        return blockingObj;
+    }
+    return hook.getReturnValueAt(0).asObject();
+}
+
+Object* scriptHooks_HexMoveBlocking(Object* excludeObj, int tile, MapElevation elevation, Object* blockingObj)
+{
+    return runHexBlockingHook(HOOK_HEXMOVEBLOCKING, excludeObj, tile, elevation, blockingObj);
+}
+
+Object* scriptHooks_HexAiBlocking(Object* excludeObj, int tile, MapElevation elevation, Object* blockingObj)
+{
+    return runHexBlockingHook(HOOK_HEXAIBLOCKING, excludeObj, tile, elevation, blockingObj);
+}
+
+Object* scriptHooks_HexShootBlocking(Object* excludeObj, int tile, MapElevation elevation, Object* blockingObj)
+{
+    return runHexBlockingHook(HOOK_HEXSHOOTBLOCKING, excludeObj, tile, elevation, blockingObj);
+}
+
+Object* scriptHooks_HexSightBlocking(Object* excludeObj, int tile, MapElevation elevation, Object* blockingObj)
+{
+    return runHexBlockingHook(HOOK_HEXSIGHTBLOCKING, excludeObj, tile, elevation, blockingObj);
+}
+
 /*
 Runs before moving items between inventory slots in dude interface. You can override the action.
 
@@ -814,10 +931,22 @@ int     arg4 - The death anim id calculated by Fallout
 
 int     ret0 - The death anim id to override with
 */
-void scriptHooks_DeathAnim(Object* attacker, Object* defender, Object* weapon, int damage, AnimationType* anim)
+bool scriptHooks_DeathAnimWeapon(Object* attacker, Object* defender, Object* weapon, int damage, int* weaponPid)
+{
+    ScriptHookCall hook(HOOK_DEATHANIM1, 1,
+        { weapon != nullptr ? weapon->pid : -1, attacker, defender, damage, -1 });
+    hook.call();
+    if (hook.numReturnValues() == 0) {
+        return false;
+    }
+    *weaponPid = hook.getReturnValueAt(0).asInt();
+    return true;
+}
+
+void scriptHooks_DeathAnim(Object* attacker, Object* defender, int weaponPid, int damage, AnimationType* anim)
 {
     ScriptHookCall hook(HOOK_DEATHANIM2, 1,
-        { weapon != nullptr ? weapon->pid : -1,
+        { weaponPid,
             attacker,
             defender,
             damage,
@@ -1011,6 +1140,189 @@ int scriptHooks_AdjustRads(Object* critter, int amount)
     }
 
     return amount;
+}
+
+int scriptHooks_AdjustPoison(Object* critter, int amount, int* hitPointsDamage)
+{
+    ScriptHookCall hook(HOOK_ADJUSTPOISON, 2, { critter, amount, hitPointsDamage != nullptr ? *hitPointsDamage : 0 });
+    hook.call();
+    if (hook.numReturnValues() > 0) {
+        amount = hook.getReturnValueAt(0).asInt();
+    }
+    if (hook.numReturnValues() > 1 && hitPointsDamage != nullptr && hook.getReturnValueAt(1).asInt() < 0) {
+        *hitPointsDamage = hook.getReturnValueAt(1).asInt();
+    }
+
+    return amount;
+}
+
+Roll scriptHooks_RollCheck(int eventType, Roll roll, int chance, int bonus, int randomChance)
+{
+    ScriptHookCall hook(HOOK_ROLLCHECK, 1, { eventType, static_cast<int>(roll), chance, bonus, randomChance });
+    hook.call();
+
+    if (hook.numReturnValues() > 0) {
+        int overridden = hook.getReturnValueAt(0).asInt();
+        if (overridden >= static_cast<int>(Roll::CriticalFailure) && overridden <= static_cast<int>(Roll::CriticalSuccess)) {
+            return static_cast<Roll>(overridden);
+        }
+    }
+
+    return roll;
+}
+
+Object* scriptHooks_OnExplosion(int eventType, Object* attacker, int explosionTile, int checkedTile, Object* object, Object* target, bool isThrow)
+{
+    ScriptHookCall hook(HOOK_ONEXPLOSION, 1, { eventType, attacker, explosionTile, checkedTile, object, target, isThrow ? 1 : 0 });
+    hook.call();
+
+    // Returns the object found on the checked tile, 0 skips it.
+    if (hook.numReturnValues() > 0) {
+        return hook.getReturnValueAt(0).asObject();
+    }
+
+    return object;
+}
+
+void scriptHooks_SetLighting(Object* obj, int* lightIntensity, int* lightDistance)
+{
+    // Map light: sfall passes -1 as the object and as the radius.
+    ScriptHookCall hook(HOOK_SETLIGHTING, 2, { obj != nullptr ? ProgramValue(obj) : ProgramValue(-1), *lightIntensity, *lightDistance });
+    hook.call();
+
+    if (hook.numReturnValues() > 0) {
+        *lightIntensity = std::max(0, hook.getReturnValueAt(0).asInt());
+    }
+    // Map light has no object and no radius.
+    if (hook.numReturnValues() > 1 && obj != nullptr) {
+        *lightDistance = std::max(0, hook.getReturnValueAt(1).asInt());
+    }
+}
+
+void scriptHooks_Sneak(int* sneakResult, int* duration, Object* critter)
+{
+    ScriptHookCall hook(HOOK_SNEAK, 2, { *sneakResult, *duration, critter });
+    hook.call();
+
+    if (hook.numReturnValues() > 0) {
+        *sneakResult = hook.getReturnValueAt(0).asInt() != 0 ? 1 : 0;
+    }
+    if (hook.numReturnValues() > 1) {
+        int newDuration = hook.getReturnValueAt(1).asInt();
+        if (newDuration >= 0) {
+            *duration = newDuration;
+        }
+    }
+}
+
+void scriptHooks_CarTravel(int* carSpeed, int* fuelUsage)
+{
+    ScriptHookCall hook(HOOK_CARTRAVEL, 2, { *carSpeed, *fuelUsage });
+    hook.call();
+
+    // sfall: -1 as speed keeps the vanilla speed so a script can override only the fuel.
+    if (hook.numReturnValues() > 0) {
+        int newSpeed = hook.getReturnValueAt(0).asInt();
+        if (newSpeed >= 0) {
+            *carSpeed = newSpeed;
+        }
+    }
+    if (hook.numReturnValues() > 1) {
+        *fuelUsage = hook.getReturnValueAt(1).asInt();
+    }
+}
+
+bool scriptHooks_SubCombatDamage(Attack* attack, Object* target, int numRounds, int damageResistance, int damageThreshold, int bonusRangedDamage, int damageMultiplier, int difficultyPercent, int* damagePtr)
+{
+    // sfall: attack type is arg3 and the last arg is the computed attack data.
+    ScriptHookCall hook(HOOK_SUBCOMBATDAMAGE, 1,
+        { attack->attacker, target, attack->weapon, static_cast<int>(attack->hitMode), numRounds, damageResistance, damageThreshold,
+            bonusRangedDamage, damageMultiplier, difficultyPercent, *damagePtr, attack });
+    hook.call();
+
+    if (hook.numReturnValues() > 0) {
+        *damagePtr = hook.getReturnValueAt(0).asInt();
+        return true;
+    }
+
+    return false;
+}
+
+Object* scriptHooks_BestWeapon(Object* attacker, Object* weapon1, Object* weapon2, Object* defender, Object* defaultResult)
+{
+    // sfall order: attacker, best weapon chosen from the two, first choice, second choice, target.
+    ScriptHookCall hook(HOOK_BESTWEAPON, 1, { attacker, defaultResult, weapon1, weapon2, defender });
+    hook.call();
+
+    if (hook.numReturnValues() > 0) {
+        return hook.getReturnValueAt(0).asObject();
+    }
+
+    return defaultResult;
+}
+
+void scriptHooks_BuildSfxWeapon(int effectType, Object* weapon, HitMode hitMode, Object* target, char* sfxName, size_t sfxNameSize)
+{
+    ScriptHookCall hook(HOOK_BUILDSFXWEAPON, 1, { effectType, weapon, static_cast<int>(hitMode), target });
+    hook.call();
+
+    if (hook.numReturnValues() > 0 && hook.getReturnValueAt(0).isString()) {
+        const char* overridden = hook.getReturnValueAt(0).asString();
+        if (overridden != nullptr && overridden[0] != '\0') {
+            snprintf(sfxName, sfxNameSize, "%s", overridden);
+        }
+    }
+}
+
+void scriptHooks_FindTarget(Object* attacker, Object* targets[4])
+{
+    ScriptHookCall hook(HOOK_FINDTARGET, 4, { attacker, targets[0], targets[1], targets[2], targets[3] });
+    hook.call();
+
+    // sfall: -1 keeps the engine's choice for that slot, 0 clears it.
+    for (int index = 0; index < hook.numReturnValues() && index < 4; index++) {
+        const ScriptHookValue& value = hook.getReturnValueAt(index);
+        if (value.isInt() && value.asInt() == -1) {
+            continue;
+        }
+        targets[index] = value.asObject();
+    }
+}
+
+// Remembered between the hover and the click call, like sfall does.
+static bool gTargetObjectHookHasReturn = false;
+static bool gTargetObjectHookBlocks = false;
+static Object* gTargetObjectHookObject = nullptr;
+
+Object* scriptHooks_TargetObject(int eventType, bool isValid, Object* target)
+{
+    ScriptHookCall hook(HOOK_TARGETOBJECT, 1, { eventType, isValid ? 1 : 0, target });
+    Object* result = isValid ? target : nullptr;
+
+    if (eventType == 0) {
+        gTargetObjectHookBlocks = false;
+        gTargetObjectHookObject = nullptr;
+    }
+
+    hook.call();
+
+    if (hook.numReturnValues() > 0) {
+        const ScriptHookValue& value = hook.getReturnValueAt(0);
+        // 0 keeps the default object, -1 prevents the attack, an object replaces the target.
+        gTargetObjectHookBlocks = value.isInt() && value.asInt() == -1;
+        gTargetObjectHookObject = (value.isInt() && value.asInt() <= 0) ? nullptr : value.asObject();
+        gTargetObjectHookHasReturn = true;
+    } else if (gTargetObjectHookHasReturn && eventType == 1) {
+        gTargetObjectHookHasReturn = false;
+    } else {
+        return result;
+    }
+
+    if (gTargetObjectHookBlocks) {
+        return nullptr;
+    }
+
+    return gTargetObjectHookObject != nullptr ? gTargetObjectHookObject : result;
 }
 
 /*

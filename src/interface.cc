@@ -890,6 +890,11 @@ void interfaceBarShow()
     indicatorBarRefresh();
 }
 
+bool interfaceBarIsHidden()
+{
+    return gInterfaceBarHidden;
+}
+
 // 0x45EA64 intface_enable
 void interfaceBarEnable()
 {
@@ -1383,10 +1388,15 @@ void _intface_use_item()
                 _intface_item_reload();
             }
         } else {
-            gameMouseSetCursor(MOUSE_CURSOR_CROSSHAIR);
-            gameMouseSetMode(GAME_MOUSE_MODE_CROSSHAIR);
-            if (!isInCombat()) {
-                _combat(nullptr);
+            if (!isInCombat() && combatIsBlocked()) {
+                char message[] = "You cannot enter combat at this time.";
+                displayMonitorAddMessage(message);
+            } else {
+                gameMouseSetCursor(MOUSE_CURSOR_CROSSHAIR);
+                gameMouseSetMode(GAME_MOUSE_MODE_CROSSHAIR);
+                if (!isInCombat()) {
+                    _combat(nullptr);
+                }
             }
         }
     } else if (_proto_action_can_use_on(ptr->item)) {

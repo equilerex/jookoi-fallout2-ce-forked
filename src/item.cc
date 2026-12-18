@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -224,11 +225,50 @@ int itemsInit()
 }
 
 // 0x477144
+static std::unordered_map<int, int> gDrugNumEffectsOverrides;
+static std::unordered_map<int, int> gDrugAddictTimeOffOverrides;
+
+static bool isKnownDrugPid(int pid)
+{
+    for (int index = 0; index < ADDICTION_COUNT; index++) {
+        if (gDrugDescriptions[index].drugPid == pid) {
+            return true;
+        }
+    }
+    return false;
+}
+
+int drugSetNumEffects(int pid, int numEffects)
+{
+    if (!isKnownDrugPid(pid)) {
+        return -1;
+    }
+    if (numEffects < 0) {
+        numEffects = 0;
+    }
+    gDrugNumEffectsOverrides[pid] = numEffects;
+    return 0;
+}
+
+int drugSetAddictTimeOff(int pid, int time)
+{
+    if (!isKnownDrugPid(pid)) {
+        return -1;
+    }
+    if (time < 0) {
+        time = 0;
+    }
+    gDrugAddictTimeOffOverrides[pid] = time;
+    return 0;
+}
+
 void itemsReset()
 {
     // SFALL
     aimedShotOverridesReset();
     explosionsReset();
+    gDrugNumEffectsOverrides.clear();
+    gDrugAddictTimeOffOverrides.clear();
 }
 
 // 0x477148
@@ -589,7 +629,7 @@ int itemDestroyAllHidden(Object* owner)
         Object* item = inventoryItem->item;
         // NOTE: Uninline.
         if (itemIsHidden(item)) {
-            itemRemoveWithReason(owner, item, 1, RemoveInventoryObjectHookReason::ItemDestroyed);
+            itemRemoveWithReason(owner, item, 1, RemoveInventoryObjectHookReason::ItemDestroyHidden);
             objectDestroy(item);
         } else {
             index++;
@@ -611,7 +651,7 @@ int itemDropAll(Object* critter, int tile)
         Object* item = inventoryItem->item;
         if (ProtoId(item) == ItemProtoTypeId::Money) {
             int quantity = inventoryItem->quantity;
-            if (itemRemove(critter, item, quantity) != 0) {
+            if (itemRemoveWithReason(critter, item, quantity, RemoveInventoryObjectHookReason::InvenDropAllCaps) != 0) {
                 return -1;
             }
 
@@ -660,7 +700,7 @@ int itemDropAll(Object* critter, int tile)
             int quantity = inventoryItem->quantity;
             for (int it = 0; it < quantity; it++) {
                 item = inventoryItem->item;
-                if (itemRemove(critter, item, 1) != 0) {
+                if (itemRemoveWithReason(critter, item, 1, RemoveInventoryObjectHookReason::InvenDropAllItem) != 0) {
                     return -1;
                 }
 
@@ -1714,6 +1754,11 @@ int weaponGetRange(Object* critter, HitMode hitMode)
         }
 
         if (weaponGetAttackTypeForHitMode(weapon, hitMode) == ATTACK_TYPE_THROW) {
+            if (perkIsHeaveHoFixApplied()) {
+                // Each rank adds 6 hexes on top of the strength limit.
+                range = std::min(range, 3 * critterGetStat(critter, STAT_STRENGTH));
+                return range + 6 * perkGetRank(critter, PERK_HEAVE_HO);
+            }
             effectiveStrength = critterGetStat(critter, STAT_STRENGTH);
             if (critter == gDude || objectIsPartyMember(critter)) {
                 // SFALL: Fix for Heave Ho! increasing effective strength above
@@ -1784,7 +1829,16 @@ int weaponGetActionPointCost(Object* critter, HitMode hitMode, bool aiming)
 
             if (critter == gDude) {
                 if (traitIsSelectedAndActive(TRAIT_FAST_SHOT)) {
-                    if (weaponGetRange(critter, hitMode) > 2) {
+                    int fastShotFix = 0;
+                    configGetInt(&gSfallConfig, SFALL_CONFIG_MISC_KEY, "FastShotFix", &fastShotFix, 0);
+                    if (fastShotFix == 1) {
+                        AttackType type = weaponGetAttackTypeForHitMode(weapon, hitMode);
+                        if ((type == ATTACK_TYPE_THROW || type == ATTACK_TYPE_RANGED) && weaponGetRange(critter, hitMode) > 2) {
+                            actionPoints--;
+                        }
+                    } else if (fastShotFix == 2 || fastShotFix == 3) {
+                        actionPoints--;
+                    } else if (weaponGetRange(critter, hitMode) > 2) {
                         actionPoints--;
                     }
                 }
@@ -1930,7 +1984,17 @@ char weaponGetSoundId(Object* weapon)
 bool critterCanAim(Object* critter, HitMode hitMode)
 {
     if (critter == gDude && traitIsSelectedAndActive(TRAIT_FAST_SHOT)) {
-        return false;
+        int fastShotFix = 0;
+        configGetInt(&gSfallConfig, SFALL_CONFIG_MISC_KEY, "FastShotFix", &fastShotFix, 0);
+        if (fastShotFix == 1) {
+            Object* fastShotWeapon = critterGetWeaponForHitMode(critter, hitMode);
+            AttackType type = weaponGetAttackTypeForHitMode(fastShotWeapon, hitMode);
+            if ((type == ATTACK_TYPE_THROW || type == ATTACK_TYPE_RANGED) && weaponGetRange(critter, hitMode) > 2) {
+                return false;
+            }
+        } else {
+            return false;
+        }
     }
 
     Object* weapon = critterGetWeaponForHitMode(critter, hitMode);
@@ -2955,7 +3019,13 @@ static bool _drug_effect_allowed(Object* critter, const ProtoId& protoId)
         return true;
     }
 
-    if (drugDescription->maxActiveEffects == 0) {
+    int maxEffects = drugDescription->maxActiveEffects;
+    auto overrideIt = gDrugNumEffectsOverrides.find(protoId.pid());
+    if (overrideIt != gDrugNumEffectsOverrides.end()) {
+        maxEffects = overrideIt->second;
+    }
+
+    if (maxEffects == 0) {
         return true;
     }
 
@@ -2965,7 +3035,7 @@ static bool _drug_effect_allowed(Object* critter, const ProtoId& protoId)
     while (drugEffectEvent != nullptr) {
         if (ProtoId(drugEffectEvent->drugPid) == protoId) {
             count++;
-            if (count >= drugDescription->maxActiveEffects) {
+            if (count >= maxEffects) {
                 return false;
             }
         }
@@ -3387,6 +3457,10 @@ static void performWithdrawalStart(Object* obj, Perk perk, const ProtoId& protoI
     }
 
     int duration = 10080;
+    auto durationOverride = gDrugAddictTimeOffOverrides.find(protoId.pid());
+    if (durationOverride != gDrugAddictTimeOffOverrides.end()) {
+        duration = durationOverride->second;
+    }
     if (obj == gDude) {
         if (traitIsSelectedAndActive(TRAIT_CHEM_RELIANT)) {
             duration /= 2;
@@ -3747,6 +3821,12 @@ void weaponSetRocketExplosionRadius(int value)
 
 void explosiveAdd(const ProtoId& protoId, const ProtoId& activeProtoId, int minDamage, int maxDamage)
 {
+    for (auto it = gExplosives.begin(); it != gExplosives.end(); ++it) {
+        if (ProtoId(it->pid) == protoId) {
+            gExplosives.erase(it);
+            break;
+        }
+    }
     ExplosiveDescription explosiveDescription;
     explosiveDescription.pid = protoId.pid();
     explosiveDescription.activePid = activeProtoId.pid();

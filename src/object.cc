@@ -28,6 +28,7 @@
 #include "proto_instance.h"
 #include "scripts.h"
 #include "settings.h"
+#include "sfall_script_hooks.h"
 #include "svga.h"
 #include "text_object.h"
 #include "tile.h"
@@ -1798,6 +1799,8 @@ int objectSetLight(Object* obj, int lightDistance, int lightIntensity, Rect* rec
         return -1;
     }
 
+    scriptHooks_SetLighting(obj, &lightIntensity, &lightDistance);
+
     int rc = _obj_turn_off_light(obj, rect);
     if (lightIntensity > 0) {
         obj->lightDistance = std::min(lightDistance, 8);
@@ -2478,7 +2481,7 @@ bool _obj_occupied(int tile, MapElevation elevation)
 }
 
 // 0x48B848 obj_blocking_at
-Object* _obj_blocking_at(Object* excludeObj, int tile, MapElevation elev)
+static Object* objBlockingAtRaw(Object* excludeObj, int tile, MapElevation elev)
 {
     ObjectListNode* objectListNode;
     Object* obj;
@@ -2527,6 +2530,26 @@ Object* _obj_blocking_at(Object* excludeObj, int tile, MapElevation elev)
     }
 
     return nullptr;
+}
+
+Object* _obj_blocking_at(Object* excludeObj, int tile, MapElevation elev)
+{
+    return scriptHooks_HexMoveBlocking(excludeObj, tile, elev, objBlockingAtRaw(excludeObj, tile, elev));
+}
+
+Object* objectShootBlockingAtHooked(Object* excludeObj, int tile, MapElevation elev)
+{
+    return scriptHooks_HexShootBlocking(excludeObj, tile, elev, _obj_shoot_blocking_at(excludeObj, tile, elev));
+}
+
+Object* objectAiBlockingAtHooked(Object* excludeObj, int tile, MapElevation elevation)
+{
+    return scriptHooks_HexAiBlocking(excludeObj, tile, elevation, _obj_ai_blocking_at(excludeObj, tile, elevation));
+}
+
+Object* objectSightBlockingAtHooked(Object* excludeObj, int tile, MapElevation elevation)
+{
+    return scriptHooks_HexSightBlocking(excludeObj, tile, elevation, _obj_sight_blocking_at(excludeObj, tile, elevation));
 }
 
 // 0x48B930 obj_shoot_blocking_at

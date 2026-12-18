@@ -1,5 +1,8 @@
 #include "combat.h"
 
+#include <cmath>
+#include <unordered_map>
+
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
@@ -46,6 +49,7 @@
 #include "skill.h"
 #include "stat.h"
 #include "svga.h"
+#include "test_agent.h"
 #include "text_font.h"
 #include "tile.h"
 #include "trait.h"
@@ -104,6 +108,8 @@ static void _combat_begin(Object* attacker);
 static void _combat_begin_extra(Object* attacker);
 static void _combat_update_critters_in_los(bool enableOutline);
 static void _combat_over();
+static void combatResetHitChanceMods();
+static void combatClearAttackHistory();
 static bool _combat_add_noncoms();
 static int _compare_faster(const void* critter1Ptr, const void* critter2Ptr);
 static void _combat_sequence_init(Object* attacker, Object* defender);
@@ -1998,10 +2004,15 @@ static const char* gCritDataMemberKeys[CRIT_DATA_MEMBER_COUNT] = {
 };
 
 static bool gBurstModEnabled = false;
+static bool gBurstModScriptOverride = false;
 static int gBurstModCenterMultiplier = 1;
 static int gBurstModCenterDivisor = 3;
 static int gBurstModTargetMultiplier = 1;
 static int gBurstModTargetDivisor = 2;
+static int gBurstModCenterMultiplierDef = 1;
+static int gBurstModCenterDivisorDef = 3;
+static int gBurstModTargetMultiplierDef = 1;
+static int gBurstModTargetDivisorDef = 2;
 static UnarmedHitDescription gUnarmedHitDescriptions[HIT_MODE_COUNT];
 static DamageCalculationType gDamageCalculationType;
 static bool gBonusHthDamageFix;
@@ -2016,6 +2027,9 @@ int combatInit()
     char path[COMPAT_MAX_PATH];
 
     _combat_turn_running = 0;
+    combatSetBlocked(false);
+    combatSetHitChanceMax(95);
+    combatResetHitChanceMods();
     _combatNumTurns = 0;
     combatTurnHookResult = 0;
     _combat_list = nullptr;
@@ -2066,6 +2080,9 @@ void combatReset()
     int max_action_points;
 
     _combat_turn_running = 0;
+    combatSetBlocked(false);
+    combatSetHitChanceMax(95);
+    combatResetHitChanceMods();
     _combatNumTurns = 0;
     combatTurnHookResult = 0;
     _combat_list = nullptr;
@@ -2495,6 +2512,11 @@ bool _combatTestIncidentalHit(Object* attacker, Object* defender, Object* attack
     return _combat_safety_invalidate_weapon_func(attacker, weapon, HIT_MODE_RIGHT_WEAPON_PRIMARY, defender, nullptr, attackerFriend);
 }
 
+int combatGetCombatantCount()
+{
+    return isInCombat() ? _list_com : 0;
+}
+
 // 0x4217D4
 Object* _combat_whose_turn()
 {
@@ -2695,9 +2717,199 @@ static int _combatAIInfoSetLastMove(Object* object, int move)
     return 0;
 }
 
+struct CritterHitChanceMod {
+    int maxPercentage = 95;
+    int mod = 0;
+};
+
+static bool gCombatBlocked = false;
+static int gCombatHitChanceMax = 95;
+static int gCombatBaseHitChanceMod = 0;
+static std::unordered_map<Object*, CritterHitChanceMod> gCritterHitChanceMods;
+
+// Who attacked whom last in this combat, for sfall's get_last_target and
+// get_last_attacker.
+static std::unordered_map<Object*, Object*> gLastTargets;
+static std::unordered_map<Object*, Object*> gLastAttackers;
+
+static void combatClearAttackHistory()
+{
+    gLastTargets.clear();
+    gLastAttackers.clear();
+}
+
+Object* combatGetLastTarget(Object* attacker)
+{
+    const auto it = gLastTargets.find(attacker);
+    return it != gLastTargets.end() ? it->second : nullptr;
+}
+
+Object* combatGetLastAttacker(Object* target)
+{
+    const auto it = gLastAttackers.find(target);
+    return it != gLastAttackers.end() ? it->second : nullptr;
+}
+
+struct KnockbackModifier {
+    int type;
+    double value;
+};
+
+static std::unordered_map<Object*, KnockbackModifier> gWeaponKnockbackMods;
+static std::unordered_map<Object*, KnockbackModifier> gTargetKnockbackMods;
+static std::unordered_map<Object*, KnockbackModifier> gAttackerKnockbackMods;
+
+static double applyKnockbackModifier(const std::unordered_map<Object*, KnockbackModifier>& mods, Object* object, double val)
+{
+    auto it = mods.find(object);
+    if (it == mods.end()) {
+        return val;
+    }
+    switch (it->second.type) {
+    case 0:
+        return it->second.value;
+    case 1:
+        return val * it->second.value;
+    default:
+        return val;
+    }
+}
+
+void combatSetKnockbackMod(Object* object, int type, double value, int mode)
+{
+    if (object == nullptr) {
+        return;
+    }
+    switch (mode) {
+    case 0:
+        gWeaponKnockbackMods[object] = { type, value };
+        break;
+    case 1:
+        gTargetKnockbackMods[object] = { type, value };
+        break;
+    case 2:
+        gAttackerKnockbackMods[object] = { type, value };
+        break;
+    }
+}
+
+void combatRemoveKnockbackMod(Object* object, int mode)
+{
+    if (object == nullptr) {
+        return;
+    }
+    switch (mode) {
+    case 0:
+        gWeaponKnockbackMods.erase(object);
+        break;
+    case 1:
+        gTargetKnockbackMods.erase(object);
+        break;
+    case 2:
+        gAttackerKnockbackMods.erase(object);
+        break;
+    }
+}
+
+int combatCalcKnockbackMod(int knockValue, int damage, Object* weapon, Object* attacker, Object* target)
+{
+    double result = static_cast<double>(damage) / static_cast<double>(knockValue);
+    if (weapon != nullptr) {
+        result = applyKnockbackModifier(gWeaponKnockbackMods, weapon, result);
+    }
+    if (attacker != nullptr) {
+        result = applyKnockbackModifier(gAttackerKnockbackMods, attacker, result);
+    }
+    if (target != nullptr) {
+        result = applyKnockbackModifier(gTargetKnockbackMods, target, result);
+    }
+    return static_cast<int>(std::floor(result));
+}
+
+void combatSetSpraySettings(int centerMult, int centerDiv, int targetMult, int targetDiv)
+{
+    if (centerDiv < 1) {
+        centerDiv = 1;
+    }
+    if (centerMult < 1) {
+        centerMult = 1;
+    } else if (centerMult > centerDiv) {
+        centerMult = centerDiv;
+    }
+    if (targetDiv < 1) {
+        targetDiv = 1;
+    }
+    if (targetMult < 1) {
+        targetMult = 1;
+    } else if (targetMult > targetDiv) {
+        targetMult = targetDiv;
+    }
+
+    gBurstModCenterMultiplier = centerMult;
+    gBurstModCenterDivisor = centerDiv;
+    gBurstModTargetMultiplier = targetMult;
+    gBurstModTargetDivisor = targetDiv;
+    gBurstModScriptOverride = true;
+}
+
+void combatResetSpraySettings()
+{
+    if (!gBurstModScriptOverride) {
+        return;
+    }
+    gBurstModCenterMultiplier = gBurstModCenterMultiplierDef;
+    gBurstModCenterDivisor = gBurstModCenterDivisorDef;
+    gBurstModTargetMultiplier = gBurstModTargetMultiplierDef;
+    gBurstModTargetDivisor = gBurstModTargetDivisorDef;
+    gBurstModScriptOverride = false;
+}
+
+static void combatResetHitChanceMods()
+{
+    gCombatHitChanceMax = 95;
+    gCombatBaseHitChanceMod = 0;
+    gCritterHitChanceMods.clear();
+    gWeaponKnockbackMods.clear();
+    gTargetKnockbackMods.clear();
+    gAttackerKnockbackMods.clear();
+    combatResetSpraySettings();
+}
+
+void combatSetBlocked(bool blocked)
+{
+    gCombatBlocked = blocked;
+}
+
+bool combatIsBlocked()
+{
+    return gCombatBlocked;
+}
+
+void combatSetHitChanceMax(int percentage)
+{
+    // sfall replaces the base maximum and clears the base modifier.
+    gCombatHitChanceMax = std::clamp(percentage, 0, 999);
+    gCombatBaseHitChanceMod = 0;
+}
+
+void combatSetBaseHitChanceMod(int maxPercentage, int mod)
+{
+    gCombatHitChanceMax = maxPercentage;
+    gCombatBaseHitChanceMod = mod;
+}
+
+void combatSetCritterHitChanceMod(Object* critter, int maxPercentage, int mod)
+{
+    if (critter == nullptr) {
+        return;
+    }
+    gCritterHitChanceMods[critter] = { maxPercentage, mod };
+}
+
 // 0x421A34
 static void _combat_begin(Object* attacker)
 {
+    combatClearAttackHistory();
     _combat_turn_running = 0;
     animationStop();
     tickersRemove(_dude_fidget);
@@ -2868,6 +3080,10 @@ void _combat_update_critter_outline_for_los(Object* critter, bool enableOutline)
 // 0x421EFC
 static void _combat_over()
 {
+    // Before the fleeing and knocked out states are cleared below.
+    testAgentHandleCombat(false, _combat_list, _list_noncom + _list_com);
+    combatClearAttackHistory();
+
     if (_game_user_wants_to_quit == GAME_QUIT_REQUEST_NONE
         || _game_user_wants_to_quit == GAME_QUIT_REQUEST_END_COMBAT) {
         for (int index = 0; index < _list_com; index++) {
@@ -3592,6 +3808,7 @@ static bool _combat_should_end()
 void _combat(CombatStartData* csd)
 {
     ScopedGameMode gm(GameMode::kCombat);
+    testAgentHandleCombat(true, nullptr, 0);
 
     if (csd == nullptr
         || (csd->attacker == nullptr || csd->attacker->elevation == gElevation)
@@ -3721,6 +3938,9 @@ void attackInit(Attack* attack, Object* attacker, Object* defender, HitMode hitM
 // 0x422F3C
 int _combat_attack(Object* attacker, Object* defender, HitMode hitMode, HitLocation hitLocation)
 {
+    gLastTargets[attacker] = defender;
+    gLastAttackers[defender] = attacker;
+
     if (attacker != gDude && hitMode == HIT_MODE_PUNCH && randomBetween(1, 4) == 1) {
         const FrmId frmId = FrmId(attacker, ANIM_KICK_LEG);
         if (frmId.exist()) {
@@ -3785,6 +4005,7 @@ int _combat_attack(Object* attacker, Object* defender, HitMode hitMode, HitLocat
 
     // SFALL
     explosionSettingsReset();
+    combatResetSpraySettings();
 
     _combat_call_display = 1;
     _combat_cleanup_enabled = 1;
@@ -3814,7 +4035,7 @@ static bool _check_ranged_miss(Attack* attack)
     if (critter != nullptr) {
         int curr = attack->attacker->tile;
         while (curr != to) {
-            _make_straight_path_func(attack->attacker, curr, to, nullptr, &critter, 32, _obj_shoot_blocking_at);
+            _make_straight_path_func(attack->attacker, curr, to, nullptr, &critter, 32, objectShootBlockingAtHooked);
             if (critter != nullptr) {
                 if ((critter->flags & OBJECT_SHOOT_THRU) == OBJECT_NONE) {
                     if (FrmId(critter).objectType() != OBJ_TYPE_CRITTER) {
@@ -3871,7 +4092,7 @@ static int _shoot_along_path(Attack* attack, int endTile, int rounds, AnimationT
             break;
         }
 
-        _make_straight_path_func(attack->attacker, currentTile, endTile, nullptr, &critter, 32, _obj_shoot_blocking_at);
+        _make_straight_path_func(attack->attacker, currentTile, endTile, nullptr, &critter, 32, objectShootBlockingAtHooked);
 
         if (critter != nullptr) {
             if (FrmId(critter).objectType() != OBJ_TYPE_CRITTER) {
@@ -3962,7 +4183,7 @@ static Roll _compute_spray(Attack* attack, int accuracy, int* roundsHitMainTarge
     int ammoQuantity = *roundsFiredPtr;
 
     int criticalChance = critterGetStat(attack->attacker, STAT_CRITICAL_CHANCE);
-    Roll roll = randomRoll(accuracy, criticalChance, nullptr);
+    Roll roll = randomRoll(accuracy, criticalChance, nullptr, RollCheckEvent::AttackHit);
 
     if (roll == Roll::CriticalFailure) {
         return roll;
@@ -3978,7 +4199,7 @@ static Roll _compute_spray(Attack* attack, int accuracy, int* roundsHitMainTarge
     int rightRounds;
     if (anim == ANIM_FIRE_BURST) {
         // SFALL: Burst mod.
-        if (gBurstModEnabled) {
+        if (gBurstModEnabled || gBurstModScriptOverride) {
             mainTargetRounds = burstModComputeRounds(ammoQuantity, &centerRounds, &leftRounds, &rightRounds);
         } else {
             centerRounds = ammoQuantity / 3;
@@ -4002,7 +4223,7 @@ static Roll _compute_spray(Attack* attack, int accuracy, int* roundsHitMainTarge
     }
 
     for (int index = 0; index < mainTargetRounds; index += 1) {
-        if (rollIsSuccess(randomRoll(accuracy, 0, nullptr))) {
+        if (rollIsSuccess(randomRoll(accuracy, 0, nullptr, RollCheckEvent::BurstBulletHit))) {
             *roundsHitMainTargetPtr += 1;
         }
     }
@@ -4099,7 +4320,7 @@ static int attackCompute(Attack* attack)
         roll = _compute_spray(attack, accuracy, &roundsHitMainTarget, &roundsFired, anim);
     } else {
         int chance = critterGetStat(attack->attacker, STAT_CRITICAL_CHANCE);
-        roll = randomRoll(accuracy, chance - hit_location_penalty[attack->defenderHitLocation], nullptr);
+        roll = randomRoll(accuracy, chance - hit_location_penalty[attack->defenderHitLocation], nullptr, RollCheckEvent::AttackHit);
     }
 
     if (roll == Roll::Failure) {
@@ -4212,7 +4433,7 @@ static int attackCompute(Attack* attack)
             attack->tile = tile;
 
             Object* accidentalTarget = attack->defender;
-            _make_straight_path_func(accidentalTarget, attack->defender->tile, attack->tile, nullptr, &accidentalTarget, 32, _obj_shoot_blocking_at);
+            _make_straight_path_func(accidentalTarget, attack->defender->tile, attack->tile, nullptr, &accidentalTarget, 32, objectShootBlockingAtHooked);
             if (accidentalTarget != nullptr && accidentalTarget != attack->defender) {
                 attack->tile = accidentalTarget->tile;
             } else {
@@ -4243,7 +4464,7 @@ static int attackCompute(Attack* attack)
 
 // compute_explosion_on_extras
 // 0x423C10
-void _compute_explosion_on_extras(Attack* attack, bool isFromAttacker, bool isGrenade, bool noDamage)
+void _compute_explosion_on_extras(Attack* attack, bool isFromAttacker, bool isGrenade, bool noDamage, int hookEvent)
 {
     Object* targetObj;
 
@@ -4307,6 +4528,9 @@ void _compute_explosion_on_extras(Attack* attack, bool isFromAttacker, bool isGr
         }
 
         Object* obstacle = _obj_blocking_at(targetObj, tile, attack->attacker->elevation);
+        if (hookEvent >= 0) {
+            obstacle = scriptHooks_OnExplosion(hookEvent, attack->attacker, attack->tile, tile, obstacle, targetObj, isGrenade);
+        }
         if (obstacle != nullptr
             && FrmId(obstacle).objectType() == OBJ_TYPE_CRITTER
             && (obstacle->data.critter.combat.results & DAM_DEAD) == DAM_NONE
@@ -4748,9 +4972,18 @@ static int attackDetermineToHit(Object* attacker, int tile, Object* defender, Hi
         }
     }
 
+    int hitChanceMax = gCombatHitChanceMax;
+    int hitChanceMod = gCombatBaseHitChanceMod;
+    auto hcIt = gCritterHitChanceMods.find(attacker);
+    if (hcIt != gCritterHitChanceMods.end()) {
+        hitChanceMax = hcIt->second.maxPercentage;
+        hitChanceMod = hcIt->second.mod;
+    }
+    toHit += hitChanceMod;
+
     int toHitUncapped = toHit;
-    if (toHit > 95) {
-        toHit = 95;
+    if (toHit > hitChanceMax) {
+        toHit = hitChanceMax;
     }
 
     if (toHit < -100) {
@@ -4840,9 +5073,20 @@ static void attackComputeDamage(Attack* attack, int numRounds, int baseDamageMul
     context.baseDamageMult = baseDamageMult;
     context.difficultyDamagePercent = difficultyDamagePercent;
 
-    // SFALL: HOOK_SUBCOMBATDAMAGE would fit here when no built-in damage
-    // formula is selected. In sfall, DamageFormula 1/2/5 bypasses that hook.
-    if (gDamageCalculationType == DamageCalculationType::Glovz || gDamageCalculationType == DamageCalculationType::GlovzWithDamageMultiplierTweak) {
+    // SFALL: HOOK_SUBCOMBATDAMAGE replaces the default formula below. In sfall,
+    // DamageFormula 1/2/5 bypasses that hook.
+    int hookDamageResistance = damageResistance;
+    int hookDamage = 0;
+    bool damageFromHook = false;
+    if (gDamageCalculationType != DamageCalculationType::Glovz
+        && gDamageCalculationType != DamageCalculationType::GlovzWithDamageMultiplierTweak
+        && gDamageCalculationType != DamageCalculationType::Yaam) {
+        damageFromHook = scriptHooks_SubCombatDamage(attack, critter, numRounds, hookDamageResistance, damageThreshold, damageBonus, baseDamageMult, difficultyDamagePercent, &hookDamage);
+    }
+
+    if (damageFromHook) {
+        *damagePtr = hookDamage;
+    } else if (gDamageCalculationType == DamageCalculationType::Glovz || gDamageCalculationType == DamageCalculationType::GlovzWithDamageMultiplierTweak) {
         damageModCalculateGlovz(&context);
     } else if (gDamageCalculationType == DamageCalculationType::Yaam) {
         damageModCalculateYaam(&context);
@@ -4922,7 +5166,7 @@ static void attackComputeDamage(Attack* attack, int numRounds, int baseDamageMul
         if (shouldKnockback) {
             int knockbackDistanceDivisor = weaponGetPerk(attack->weapon) == PERK_WEAPON_KNOCKBACK ? 5 : 10;
 
-            *knockbackDistancePtr = *damagePtr / knockbackDistanceDivisor;
+            *knockbackDistancePtr = combatCalcKnockbackMod(knockbackDistanceDivisor, *damagePtr, attack->weapon, attack->attacker, critter);
 
             if (hasStonewall) {
                 *knockbackDistancePtr /= 2;
@@ -4998,6 +5242,8 @@ void _apply_damage(Attack* attack, bool animated)
             scriptExecProc(attack->attacker->sid, SCRIPT_PROC_COMBAT);
         }
     }
+
+    testAgentHandleAttack(attack);
 
     for (int index = 0; index < attack->extrasLength; index++) {
         Object* obj = attack->extras[index];
@@ -5972,7 +6218,9 @@ bool _combat_to_hit(Object* target, int* accuracy)
         return false;
     }
 
-    if (_combat_check_bad_shot(gDude, target, hitMode, aiming) != COMBAT_BAD_SHOT_OK) {
+    bool valid = _combat_check_bad_shot(gDude, target, hitMode, aiming) == COMBAT_BAD_SHOT_OK;
+    target = scriptHooks_TargetObject(0, valid, target);
+    if (target == nullptr) {
         return false;
     }
 
@@ -6004,6 +6252,14 @@ void _combat_attack_this(Object* target)
     const char* sfx;
 
     CombatBadShot rc = _combat_check_bad_shot(gDude, target, hitMode, aiming);
+    // The script can replace the target or block the attack. A bad shot still shows its message below.
+    Object* hookTarget = scriptHooks_TargetObject(1, rc == COMBAT_BAD_SHOT_OK, target);
+    if (rc == COMBAT_BAD_SHOT_OK) {
+        if (hookTarget == nullptr) {
+            return;
+        }
+        target = hookTarget;
+    }
     switch (rc) {
     case COMBAT_BAD_SHOT_NO_AMMO:
         item = critterGetWeaponForHitMode(gDude, hitMode);
@@ -6175,7 +6431,7 @@ bool _combat_is_shot_blocked(Object* sourceObj, int from, int to, Object* target
     Object* obstacle = sourceObj;
     int current = from;
     while (obstacle != nullptr && current != to) {
-        _make_straight_path_func(sourceObj, current, to, nullptr, &obstacle, 32, _obj_shoot_blocking_at);
+        _make_straight_path_func(sourceObj, current, to, nullptr, &obstacle, 32, objectShootBlockingAtHooked);
         if (obstacle != nullptr) {
             if (FrmId(obstacle).objectType() != OBJ_TYPE_CRITTER && obstacle != targetObj) {
                 return true;
@@ -6601,6 +6857,12 @@ static void burstModInit()
     if (gBurstModTargetMultiplier > gBurstModTargetDivisor) {
         gBurstModTargetMultiplier = gBurstModTargetDivisor;
     }
+
+    gBurstModCenterMultiplierDef = gBurstModCenterMultiplier;
+    gBurstModCenterDivisorDef = gBurstModCenterDivisor;
+    gBurstModTargetMultiplierDef = gBurstModTargetMultiplier;
+    gBurstModTargetDivisorDef = gBurstModTargetDivisor;
+    gBurstModScriptOverride = false;
 }
 
 static int burstModComputeRounds(int totalRounds, int* centerRoundsPtr, int* leftRoundsPtr, int* rightRoundsPtr)
@@ -6617,8 +6879,13 @@ static int burstModComputeRounds(int totalRounds, int* centerRoundsPtr, int* lef
     *centerRoundsPtr = centerRounds;
 
     int leftRounds = (totalRounds - centerRounds) / 2;
+    int rightRounds = totalRounds - centerRounds - leftRounds;
+    if (leftRounds != rightRounds && randomBetween(0, 1)) {
+        leftRounds++;
+        rightRounds--;
+    }
     *leftRoundsPtr = leftRounds;
-    *rightRoundsPtr = totalRounds - centerRounds - leftRounds;
+    *rightRoundsPtr = rightRounds;
 
     int centerRoundsMultiplied = centerRounds * gBurstModTargetMultiplier;
     int mainTargetRounds = centerRoundsMultiplied / gBurstModTargetDivisor;

@@ -29,7 +29,7 @@ typedef enum {
     // AP cost of attacks.
     HOOK_CALCAPCOST = 2,
 
-    //    HOOK_DEATHANIM1 = 3,
+    HOOK_DEATHANIM1 = 3,
 
     // Death animation selection.
     HOOK_DEATHANIM2 = 4,
@@ -40,7 +40,7 @@ typedef enum {
     // Critter death.
     HOOK_ONDEATH = 6,
 
-    //    HOOK_FINDTARGET = 7,
+    HOOK_FINDTARGET = 7,
 
     // Using item on critter or scenery, before normal script proc.
     // TODO: rename to USEITEMON
@@ -55,11 +55,10 @@ typedef enum {
     // Movement AP cost calculation. For AI triggers for every hex they move.
     HOOK_MOVECOST = 11,
 
-    // obsolete:
-    //    HOOK_HEXMOVEBLOCKING = 12,
-    //    HOOK_HEXAIBLOCKING = 13,
-    //    HOOK_HEXSHOOTBLOCKING = 14,
-    //    HOOK_HEXSIGHTBLOCKING = 15,
+    HOOK_HEXMOVEBLOCKING = 12,
+    HOOK_HEXAIBLOCKING = 13,
+    HOOK_HEXSHOOTBLOCKING = 14,
+    HOOK_HEXSIGHTBLOCKING = 15,
 
     // Weapon min/max damage calculation.
     HOOK_ITEMDAMAGE = 16,
@@ -123,9 +122,9 @@ typedef enum {
     // TODO: maybe combine with USESKILL?
     HOOK_USESKILLON = 35,
 
-    //    HOOK_ONEXPLOSION = 36,
-    //    HOOK_SUBCOMBATDAMAGE = 37,
-    //    HOOK_SETLIGHTING = 38,
+    HOOK_ONEXPLOSION = 36,
+    HOOK_SUBCOMBATDAMAGE = 37,
+    HOOK_SETLIGHTING = 38,
 
     // A continuous sneak check.
     HOOK_SNEAK = 39,
@@ -135,12 +134,12 @@ typedef enum {
     HOOK_STDPROCEDURE = 40,
     HOOK_STDPROCEDURE_END = 41,
 
-    //    HOOK_TARGETOBJECT = 42,
+    HOOK_TARGETOBJECT = 42,
 
     // Random encounter occurs. Override map or cancel the encounter.
     HOOK_ENCOUNTER = 43,
 
-    //    HOOK_ADJUSTPOISON = 44,
+    HOOK_ADJUSTPOISON = 44,
     // A critter's radiation level is changed.
     HOOK_ADJUSTRADS = 45,
 
@@ -243,6 +242,8 @@ public:
     void addReturnValueFromScript(Program* program, ProgramValue value);
 
     void call();
+    // Sends the call to the test agent when one is attached.
+    void reportToTestAgent() const;
 
     ProgramValue getNextArgFromScript(Program* program);
 
@@ -308,10 +309,12 @@ enum class RemoveInventoryObjectHookReason {
     ItemRemovedMulti = 4563866,
     ItemDestroyed = 4543215,
     ItemDestroyMulti = 4571599,
+    ItemDestroyHidden = 4683743,
     ItemMove = 4683293,
     ItemReplace = 4686256,
     ConsumeDrug = 4666772,
     UseObj = 4666865,
+    UseObjInterface = 4833648,
     EquipArmor = 4658121,
     EquipWeapon = 4658675,
     UnloadWeapon = 4667030,
@@ -327,6 +330,8 @@ enum class RemoveInventoryObjectHookReason {
     BarterArmor = 4675656,
     BarterWeapon = 4675722,
     InventoryDropCaps = 4667295,
+    InvenDropAllCaps = 4683864,
+    InvenDropAllItem = 4684069,
     DropIntoContainer = 4678833,
 };
 
@@ -341,7 +346,7 @@ enum class EncounterHookResult {
     LoadMapDirectly,
 };
 
-bool scriptHooksRegister(Program* program, HookType hookType, int procedureIndex);
+bool scriptHooksRegister(Program* program, HookType hookType, int procedureIndex, bool spec = false);
 bool scriptHooks_StdProcedure(ScriptProc procedureNumber, Object* self, Object* source, Object* target, int fixedParam, bool after);
 void scriptHooks_ItemDamage(Object* weapon, Object* critter, HitMode hitMode, bool isMeleeWeaponAttack, int* minDamagePtr, int* maxDamagePtr);
 int scriptHooks_AmmoCost(Object* weapon, int rounds, int ammoCost, AmmoCostHookType hookType);
@@ -351,6 +356,7 @@ bool scriptHooksInit();
 void scriptHooksReset();
 void scriptHooksExit();
 
+int scriptHooks_SetGlobalVar(GameGlobalVar var, int value);
 void scriptHooks_GameModeChange(int exit, GameMode::Flags previousGameMode);
 bool scriptHooks_RestTimer(unsigned int gameTime, RestEventType eventType, int hours, int minutes);
 void scriptHooks_OnDeath(Object* critter);
@@ -364,15 +370,34 @@ void scriptHooks_CombatTurnCombatEnd(Object* critter);
 PerceptionResult scriptHooks_WithinPerception(Object* watcher, Object* target, PerceptionType type, PerceptionResult result);
 int scriptHooks_CalcApCost(Object* critter, HitMode hitMode, bool aiming, int actionPoints, Object* weapon);
 int scriptHooks_MoveCost(Object* critter, int distance, int actionPoints);
+Object* scriptHooks_HexMoveBlocking(Object* excludeObj, int tile, MapElevation elevation, Object* blockingObj);
+Object* scriptHooks_HexAiBlocking(Object* excludeObj, int tile, MapElevation elevation, Object* blockingObj);
+Object* scriptHooks_HexShootBlocking(Object* excludeObj, int tile, MapElevation elevation, Object* blockingObj);
+Object* scriptHooks_HexSightBlocking(Object* excludeObj, int tile, MapElevation elevation, Object* blockingObj);
 int scriptHooks_ToHit(Object* attacker, Object* defender, int tile, HitMode hitMode, HitLocation hitLocation, int hitChance, int hitChanceUncapped, bool useDistance);
 Roll scriptHooks_AfterHitRoll(Object* attacker, Object** defenderPtr, HitLocation* hitLocationPtr, int hitChance, Roll roll);
-void scriptHooks_DeathAnim(Object* attacker, Object* defender, Object* weapon, int damage, AnimationType* anim);
+// HOOK_DEATHANIM1: true if a script picked another weapon for the death animation.
+bool scriptHooks_DeathAnimWeapon(Object* attacker, Object* defender, Object* weapon, int damage, int* weaponPid);
+// HOOK_DEATHANIM2
+void scriptHooks_DeathAnim(Object* attacker, Object* defender, int weaponPid, int damage, AnimationType* anim);
 UseSkillOnHookResult scriptHooks_UseSkillOn(Object** userPtr, Object* target, Skill skill);
 int scriptHooks_UseSkill(Object* user, Object* target, Skill skill, int skillBonus);
 int scriptHooks_UseItem(Object* user, Object* objUsed);
 int scriptHooks_UseItemOn(Object* user, Object* target, Object* objUsed);
 AnimationType scriptHooks_UseAnimObj(Object* user, Object* target, AnimationType anim);
 int scriptHooks_AdjustRads(Object* critter, int amount);
+int scriptHooks_AdjustPoison(Object* critter, int amount, int* hitPointsDamage);
+Roll scriptHooks_RollCheck(int eventType, Roll roll, int chance, int bonus, int randomChance);
+Object* scriptHooks_OnExplosion(int eventType, Object* attacker, int explosionTile, int checkedTile, Object* object, Object* target, bool isThrow);
+void scriptHooks_SetLighting(Object* obj, int* lightIntensity, int* lightDistance);
+void scriptHooks_Sneak(int* sneakResult, int* duration, Object* critter);
+void scriptHooks_CarTravel(int* carSpeed, int* fuelUsage);
+bool scriptHooks_SubCombatDamage(Attack* attack, Object* target, int numRounds, int damageResistance, int damageThreshold, int bonusRangedDamage, int damageMultiplier, int difficultyPercent, int* damagePtr);
+Object* scriptHooks_BestWeapon(Object* attacker, Object* weapon1, Object* weapon2, Object* defender, Object* defaultResult);
+void scriptHooks_BuildSfxWeapon(int effectType, Object* weapon, HitMode hitMode, Object* target, char* sfxName, size_t sfxNameSize);
+void scriptHooks_FindTarget(Object* attacker, Object* targets[4]);
+// Returns the object to attack, nullptr when invalid or blocked by the script.
+Object* scriptHooks_TargetObject(int eventType, bool isValid, Object* target);
 void scriptHooks_RemoveInventoryObject(Object* owner, Object* item, int quantity, RemoveInventoryObjectHookReason reason, Object* target);
 void scriptHooks_ComputeDamage(Attack* attack, int numRounds, int baseDmgMult);
 void scriptHooks_BarterPrice(BarterPriceContext* ctx);
