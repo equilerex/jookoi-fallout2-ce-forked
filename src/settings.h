@@ -101,6 +101,7 @@ struct ScreenSettings {
     int resolution_y = 480;
     WindowMode windowed = WindowMode::Fullscreen;
     bool mouse_lock = false;
+    bool run_in_background = false;
     int scale = 1;
 };
 

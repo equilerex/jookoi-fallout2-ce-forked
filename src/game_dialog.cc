@@ -3283,6 +3283,7 @@ void _gdialog_scroll_subwin(int windowIdx, bool scrollUp, const unsigned char* w
     unsigned char* dest = windowBuf;
     Rect rect;
 
+    const bool instantAnim = settings.ui.anim_speed >= 10.0;
     const int delayMs = std::max(static_cast<int>(33.0 / settings.ui.anim_speed), 1);
 
     if (scrollUp) {
@@ -3291,7 +3292,8 @@ void _gdialog_scroll_subwin(int windowIdx, bool scrollUp, const unsigned char* w
         rect.bottom = windowHeight - 1;
 
         int strips = windowHeight / stripHeight;
-        if (instantScrollUp) {
+        if (instantScrollUp || instantAnim) {
+            instantScrollUp = true;
             rect.top = stripHeight;
             strips = 0;
         } else {
@@ -3325,10 +3327,11 @@ void _gdialog_scroll_subwin(int windowIdx, bool scrollUp, const unsigned char* w
         rect.top = 0;
 
         int bgRowsRead = 0;
+        const int stepHeight = instantAnim ? windowHeight : stripHeight;
         for (int top = 0; top < windowHeight;) {
             soundContinueAll();
 
-            int curStripHeight = std::min(stripHeight, windowHeight - top);
+            int curStripHeight = std::min(stepHeight, windowHeight - top);
 
             // bg window overlap can be smaller than dialog; zero-fill the gap.
             int bgBlitHeight = std::min(curStripHeight, bgWindowHeight - bgRowsRead);
@@ -3363,9 +3366,10 @@ void _gdialog_scroll_subwin(int windowIdx, bool scrollUp, const unsigned char* w
 
             rect.top += curStripHeight;
 
-            delay_ms(delayMs);
-
-            scheduler.finishUpdate();
+            if (!instantAnim) {
+                delay_ms(delayMs);
+                scheduler.finishUpdate();
+            }
         }
     }
 }

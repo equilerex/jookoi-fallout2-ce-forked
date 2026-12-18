@@ -2152,6 +2152,7 @@ void testAgentInit()
     }
 
     settings.ui.skip_opening_movies = 2;
+    settings.screen.run_in_background = true;
     gTestAgentMouse = { screenGetWidth() / 2, screenGetHeight() / 2, false, false };
     SetUnhandledExceptionFilter(testAgentCrashFilter);
 
