@@ -23,6 +23,11 @@ int debugPrint(const char*, ...) { return 0; }
 bool testAgentIsActive() { return false; }
 void testAgentHandleHook(int, int, const char*, const char*) { }
 
+// Test-agent hooks are disabled in this fixture, but the dispatch translation
+// unit still references these map values when building its helper.
+MapElevation gElevation = ELEVATION_FIRST;
+Map mapGetCurrentMap() { return static_cast<Map>(-1); }
+
 // Same behaviour as interpreter.cc, which is too large to link here. Strings
 // are not stored in a program: every string reads as "custom_sfx".
 ProgramValue::ProgramValue() : ProgramValue(0) { }
