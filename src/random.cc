@@ -1,4 +1,5 @@
 #include "random.h"
+#include "sfall_script_hooks.h"
 
 #include <limits.h>
 #include <stdlib.h>
@@ -83,10 +84,15 @@ int randomLoad(File* stream)
 // Rolls d% against [difficulty].
 //
 // 0x4A3000 roll_check
-Roll randomRoll(int difficulty, int criticalSuccessModifier, int* howMuchPtr)
+Roll randomRoll(int difficulty, int criticalSuccessModifier, int* howMuchPtr, RollCheckEvent rollCheckEvent)
 {
-    int delta = difficulty - randomBetween(1, 100);
+    int rollVal = randomBetween(1, 100);
+    int delta = difficulty - rollVal;
     Roll result = randomTranslateRoll(delta, criticalSuccessModifier);
+    if (rollCheckEvent != RollCheckEvent::None) {
+        // Hook arg4 is the random chance: difficulty - d%.
+        result = scriptHooks_RollCheck(static_cast<int>(rollCheckEvent), result, difficulty, criticalSuccessModifier, delta);
+    }
 
     if (howMuchPtr != nullptr) {
         *howMuchPtr = delta;

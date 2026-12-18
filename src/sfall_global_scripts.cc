@@ -4,6 +4,8 @@
 #include <cstring>
 #include <list>
 #include <string>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "animation.h"
@@ -11,7 +13,9 @@
 #include "input.h"
 #include "platform_compat.h"
 #include "scripts.h"
+#include "sfall_arrays.h"
 #include "sfall_config.h"
+#include "sfall_script_hooks.h"
 
 namespace fallout {
 
@@ -45,13 +49,86 @@ struct GlobalScript {
 
 struct GlobalScriptsState {
     std::vector<std::string> paths;
+    std::vector<std::pair<std::string, HookType>> hookScripts;
     std::vector<GlobalScript> globalScripts;
+    std::unordered_set<Program*> loadedNonGlobalPrograms;
 };
 
 static GlobalScriptsState* state = nullptr;
 
+// sfall's predefined hook script files. A file may serve two hooks.
+static constexpr struct {
+    const char* name;
+    HookType hook;
+} kHookScriptFiles[] = {
+    { "hs_adjustfid", HOOK_ADJUSTFID },
+    { "hs_adjustpoison", HOOK_ADJUSTPOISON },
+    { "hs_adjustrads", HOOK_ADJUSTRADS },
+    { "hs_afterhitroll", HOOK_AFTERHITROLL },
+    { "hs_ammocost", HOOK_AMMOCOST },
+    { "hs_barterprice", HOOK_BARTERPRICE },
+    { "hs_bestweapon", HOOK_BESTWEAPON },
+    { "hs_buildsfxweapon", HOOK_BUILDSFXWEAPON },
+    { "hs_calcapcost", HOOK_CALCAPCOST },
+    { "hs_canuseweapon", HOOK_CANUSEWEAPON },
+    { "hs_cartravel", HOOK_CARTRAVEL },
+    { "hs_combatdamage", HOOK_COMBATDAMAGE },
+    { "hs_combatturn", HOOK_COMBATTURN },
+    { "hs_deathanim1", HOOK_DEATHANIM1 },
+    { "hs_deathanim2", HOOK_DEATHANIM2 },
+    { "hs_descriptionobj", HOOK_DESCRIPTIONOBJ },
+    { "hs_encounter", HOOK_ENCOUNTER },
+    { "hs_explosivetimer", HOOK_EXPLOSIVETIMER },
+    { "hs_findtarget", HOOK_FINDTARGET },
+    { "hs_gamemodechange", HOOK_GAMEMODECHANGE },
+    { "hs_hexaiblocking", HOOK_HEXAIBLOCKING },
+    { "hs_hexmoveblocking", HOOK_HEXMOVEBLOCKING },
+    { "hs_hexshootblocking", HOOK_HEXSHOOTBLOCKING },
+    { "hs_hexsightblocking", HOOK_HEXSIGHTBLOCKING },
+    { "hs_inventorymove", HOOK_INVENTORYMOVE },
+    { "hs_invenwield", HOOK_INVENWIELD },
+    { "hs_itemdamage", HOOK_ITEMDAMAGE },
+    { "hs_keypress", HOOK_KEYPRESS },
+    { "hs_mouseclick", HOOK_MOUSECLICK },
+    { "hs_movecost", HOOK_MOVECOST },
+    { "hs_ondeath", HOOK_ONDEATH },
+    { "hs_onexplosion", HOOK_ONEXPLOSION },
+    { "hs_removeinvenobj", HOOK_REMOVEINVENOBJ },
+    { "hs_resttimer", HOOK_RESTTIMER },
+    { "hs_rollcheck", HOOK_ROLLCHECK },
+    { "hs_setglobalvar", HOOK_SETGLOBALVAR },
+    { "hs_setlighting", HOOK_SETLIGHTING },
+    { "hs_sneak", HOOK_SNEAK },
+    { "hs_steal", HOOK_STEAL },
+    { "hs_stdprocedure", HOOK_STDPROCEDURE },
+    { "hs_stdprocedure", HOOK_STDPROCEDURE_END },
+    { "hs_subcombatdmg", HOOK_SUBCOMBATDAMAGE },
+    { "hs_targetobject", HOOK_TARGETOBJECT },
+    { "hs_tohit", HOOK_TOHIT },
+    { "hs_useanimobj", HOOK_USEANIMOBJ },
+    { "hs_useobj", HOOK_USEOBJ },
+    { "hs_useobjon", HOOK_USEOBJON },
+    { "hs_useskill", HOOK_USESKILL },
+    { "hs_useskillon", HOOK_USESKILLON },
+    { "hs_withinperception", HOOK_WITHINPERCEPTION },
+};
+
+static bool runningHookScriptStart = false;
+
+bool sfall_gl_scr_is_running_hook_script_start()
+{
+    return runningHookScriptStart;
+}
+
 static bool sfall_gl_scr_is_game_script(const char* fileName)
 {
+    // sfall only skips scripts listed in scripts.lst if their base name is <= 8 chars.
+    const char* dot = strchr(fileName, '.');
+    size_t baseLen = dot != nullptr ? static_cast<size_t>(dot - fileName) : strlen(fileName);
+    if (baseLen > 8) {
+        return false;
+    }
+
     for (int index = 0; index < scriptsGetListLength(); index++) {
         char gameScriptFileName[100];
         if (scriptsGetFileName(index, gameScriptFileName, sizeof(gameScriptFileName)) == -1) {
@@ -94,6 +171,26 @@ bool sfall_gl_scr_init()
 
     std::sort(state->paths.begin(), state->paths.end());
 
+    filesLength = fileNameListInit("scripts\\hs_*.int", &files);
+    if (filesLength != 0) {
+        for (int index = 0; index < filesLength; index++) {
+            std::string name { files[index] };
+            name.resize(name.find_last_of('.'));
+            for (const auto& hookScript : kHookScriptFiles) {
+                if (compat_stricmp(name.c_str(), hookScript.name) == 0) {
+                    state->hookScripts.push_back({ std::string { dir } + "\\" + files[index], hookScript.hook });
+                }
+            }
+        }
+
+        fileNameListFree(&files, 0);
+    }
+
+    // sfall starts them in hook ID order.
+    std::sort(state->hookScripts.begin(), state->hookScripts.end(), [](const auto& left, const auto& right) {
+        return left.second < right.second;
+    });
+
     return true;
 }
 
@@ -114,23 +211,54 @@ void sfall_gl_scr_exit()
     }
 }
 
+// Returns the program, or nullptr when the script cannot be loaded.
+static Program* sfall_gl_scr_load(const std::string& path)
+{
+    Program* program = programCreateByPath(path.c_str());
+    if (program != nullptr) {
+        scriptDetachedContextRegister(program, DetachedScriptOwnerKind::GlobalScript);
+
+        GlobalScript scr;
+        scr.program = program;
+
+        for (ScriptProc action = SCRIPT_PROC_FIRST; action < SCRIPT_PROC_COUNT; action++) {
+            scr.procs[action] = programFindProcedure(program, gScriptProcNames[action]);
+        }
+
+        state->globalScripts.push_back(std::move(scr));
+    }
+    return program;
+}
+
 void sfall_gl_scr_exec_start_proc()
 {
+    // Hook script files load first, so they run after the hooks that global
+    // scripts register (last registered runs first), as in sfall. A file that
+    // serves two hooks is loaded once for each.
+    std::vector<Program*> hookPrograms;
+    for (const auto& [path, hook] : state->hookScripts) {
+        Program* program = sfall_gl_scr_load(path);
+        if (program == nullptr) {
+            continue;
+        }
+
+        int startProc = programFindProcedure(program, gScriptProcNames[SCRIPT_PROC_START]);
+        if (startProc > 0) {
+            scriptHooksRegister(program, hook, startProc);
+        }
+        hookPrograms.push_back(program);
+    }
+
+    runningHookScriptStart = true;
+    for (Program* program : hookPrograms) {
+        programInterpret(program, -1);
+    }
+    runningHookScriptStart = false;
+
     for (auto& path : state->paths) {
-        Program* program = programCreateByPath(path.c_str());
-        if (program != nullptr) {
-            scriptDetachedContextRegister(program, DetachedScriptOwnerKind::GlobalScript);
-
-            GlobalScript scr;
-            scr.program = program;
-
-            for (ScriptProc action = SCRIPT_PROC_FIRST; action < SCRIPT_PROC_COUNT; action++) {
-                scr.procs[action] = programFindProcedure(program, gScriptProcNames[action]);
-            }
-
-            state->globalScripts.push_back(std::move(scr));
-
-            programInterpret(program, -1);
+        Program* globalScript = sfall_gl_scr_load(path);
+        if (globalScript != nullptr) {
+            programInterpret(globalScript, -1);
         }
     }
 
@@ -147,6 +275,7 @@ void sfall_gl_scr_remove_all()
     }
 
     state->globalScripts.clear();
+    state->loadedNonGlobalPrograms.clear();
 }
 
 static bool sfall_gl_scr_can_execute_proc(Program* program, int proc)
@@ -266,6 +395,7 @@ static void sfall_gl_scr_process_simple(int mode1, int mode2)
     // animation.cc. Resetting it only once after the whole loop means one
     // global script can disable the combat check and leak that setting into
     // later global scripts executed in the same tick. Might be better to save/restore.
+    DeleteAllTempArrays();
     animationResetCombatCheck();
 }
 
@@ -358,7 +488,12 @@ void sfall_gl_scr_set_repeat(Program* program, int frames)
 {
     GlobalScript* scr = sfall_gl_scr_map_program_to_scr(program);
     if (scr != nullptr) {
-        scr->repeat = frames;
+        if (frames == -1) {
+            // sfall: -1 flips the script type (0 and 1), not the repeat rate.
+            scr->mode = (scr->mode == 0) ? 1 : 0;
+        } else {
+            scr->repeat = frames;
+        }
     }
 }
 
@@ -386,7 +521,11 @@ bool sfall_gl_scr_is_loaded(Program* program)
         return false;
     }
 
-    // Not a global script.
+    // Not a global script: track per-program load state until game reset.
+    if (state != nullptr) {
+        return state->loadedNonGlobalPrograms.insert(program).second;
+    }
+
     return true;
 }
 

@@ -52,7 +52,9 @@
 #include "scheduler.h"
 #include "scripts.h"
 #include "settings.h"
+#include "sfall_config.h"
 #include "sfall_global_scripts.h"
+#include "sfall_metarules.h"
 #include "sfall_script_hooks.h"
 #include "skill.h"
 #include "stat.h"
@@ -3547,6 +3549,7 @@ static int wmWorldMapFunc(int a1)
     wmMatchWorldPosToArea(wmGenData.worldPosX, wmGenData.worldPosY, &(wmGenData.currentAreaId));
 
     unsigned int partyHealTime = 0;
+    unsigned int partyHealGameTime = gameTimeGetTime();
     Map map = MAP_INVALID;
     int rc = 0;
     wmResetTerrainInfo();
@@ -3596,21 +3599,21 @@ static int wmWorldMapFunc(int a1)
             wmPartyWalkingStep();
 
             if (wmGenData.isInCar) {
-                wmPartyWalkingStep();
-                wmPartyWalkingStep();
-                wmPartyWalkingStep();
-
+                // Vanilla car speed in extra steps (3 to 8) and fuel use per tick.
+                int carSpeed = 3;
                 if (gameGetGlobalVar(GVAR_CAR_BLOWER)) {
-                    wmPartyWalkingStep();
+                    carSpeed += 1;
                 }
-
                 if (gameGetGlobalVar(GVAR_NEW_RENO_CAR_UPGRADE)) {
-                    wmPartyWalkingStep();
+                    carSpeed += 1;
                 }
-
                 if (gameGetGlobalVar(GVAR_NEW_RENO_SUPER_CAR)) {
-                    wmPartyWalkingStep();
-                    wmPartyWalkingStep();
+                    carSpeed += 3;
+                }
+                int carFuelUsage = wmCarFuelConsumption(100);
+                scriptHooks_CarTravel(&carSpeed, &carFuelUsage);
+
+                for (int step = 0; step < carSpeed; step++) {
                     wmPartyWalkingStep();
                 }
 
@@ -3619,7 +3622,8 @@ static int wmWorldMapFunc(int a1)
                     wmGenData.carImageCurrentFrameIndex = 0;
                 }
 
-                wmCarUseGas(100);
+                // The hook value is the final consumption, upgrades are already applied.
+                wmGenData.carFuel = std::max(0, wmGenData.carFuel - carFuelUsage);
 
                 if (wmGenData.carFuel <= 0) {
                     wmGenData.walkDestinationX = 0;
@@ -3654,10 +3658,23 @@ static int wmWorldMapFunc(int a1)
 
             wmInterfaceRefresh();
 
-            if (getTicksBetween(now, partyHealTime) > 1000) {
-                if (_partyMemberRestingHeal(3)) {
-                    interfaceRenderHitPoints(false);
-                    partyHealTime = now;
+            // sfall set_worldmap_heal_time: 0 is vanilla (real-time second), -1 disables,
+            // otherwise the interval is in game minutes (a game tick is 1/10 second).
+            int healIntervalMinutes = sfallGetWorldmapHealTime();
+            if (healIntervalMinutes == 0) {
+                if (getTicksBetween(now, partyHealTime) > 1000) {
+                    if (_partyMemberRestingHeal(3)) {
+                        interfaceRenderHitPoints(false);
+                        partyHealTime = now;
+                    }
+                }
+            } else if (healIntervalMinutes > 0) {
+                unsigned int gameTime = gameTimeGetTime();
+                if (gameTime - partyHealGameTime > static_cast<unsigned int>(healIntervalMinutes) * 600) {
+                    partyHealGameTime = gameTime;
+                    if (_partyMemberRestingHeal(3)) {
+                        interfaceRenderHitPoints(false);
+                    }
                 }
             }
 
@@ -3870,6 +3887,14 @@ static int wmWorldMapFunc(int a1)
 // 0x4C056C wmCheckGameAreaEvents
 int wmCheckGameAreaEvents()
 {
+    // SFALL: DisableSpecialAreas removes the special handling of areas 45 and 46.
+    int disableSpecialAreas = 0;
+    if (gSfallConfigInitialized
+        && configGetInt(&gSfallConfig, SFALL_CONFIG_MISC_KEY, SFALL_CONFIG_DISABLE_SPECIAL_AREAS_KEY, &disableSpecialAreas)
+        && disableSpecialAreas != 0) {
+        return 0;
+    }
+
     if (wmGenData.currentAreaId == CITY_FAKE_VAULT_13_A) {
         // NOTE: Uninline.
         wmAreaSetVisibleState(CITY_FAKE_VAULT_13_A, CITY_STATE_UNKNOWN, true);
@@ -4729,7 +4754,7 @@ bool wmEvalTileNumForPlacement(int tile)
         return false;
     }
 
-    if (pathfinderFindPath(gDude, gDude->tile, tile, nullptr, 0, _obj_shoot_blocking_at) == 0) {
+    if (pathfinderFindPath(gDude, gDude->tile, tile, nullptr, 0, objectShootBlockingAtHooked) == 0) {
         return false;
     }
 
@@ -7019,8 +7044,8 @@ static int wmTownMapExit()
     return 0;
 }
 
-// 0x4C4DA4 wmCarUseGas
-int wmCarUseGas(int amount)
+// Fuel actually used for [amount] after car upgrades.
+int wmCarFuelConsumption(int amount)
 {
     if (gameGetGlobalVar(GVAR_NEW_RENO_SUPER_CAR) != 0) {
         amount -= amount * 90 / 100;
@@ -7034,7 +7059,13 @@ int wmCarUseGas(int amount)
         amount /= 2;
     }
 
-    wmGenData.carFuel -= amount;
+    return amount;
+}
+
+// 0x4C4DA4 wmCarUseGas
+int wmCarUseGas(int amount)
+{
+    wmGenData.carFuel -= wmCarFuelConsumption(amount);
 
     if (wmGenData.carFuel < 0) {
         wmGenData.carFuel = 0;
@@ -7702,6 +7733,62 @@ void wmForceEncounter(Map map, EncounterFlag flags)
     } else {
         wmForceEncounterFlags &= ~ENCOUNTER_FLAG_LOCK2;
     }
+}
+
+// sfall get_viewport_x/y and set_viewport_x/y use this scroll offset. The world map clamps it when it redraws.
+void wmGetWorldOffset(int* x, int* y)
+{
+    *x = wmWorldOffsetX;
+    *y = wmWorldOffsetY;
+}
+
+void wmSetWorldOffset(int x, int y)
+{
+    wmWorldOffsetX = x;
+    wmWorldOffsetY = y;
+}
+
+// False when the point is outside the map part of the world map window.
+static bool wmViewPoint(int worldX, int worldY, int* x, int* y)
+{
+    Window* window = windowGetWindow(wmBkWin);
+    if (window == nullptr) {
+        return false;
+    }
+
+    int viewX = worldX - wmWorldOffsetX;
+    int viewY = worldY - wmWorldOffsetY;
+    bool inside = viewX >= 0 && viewY >= 0 && viewX < worldmapLayout.viewWidth() && viewY < worldmapLayout.viewHeight();
+    *x = inside ? window->rect.left + WM_VIEW_X + viewX : -1;
+    *y = inside ? window->rect.top + WM_VIEW_Y + viewY : -1;
+    return true;
+}
+
+bool wmGetAreaView(int index, char* name, int nameSize, int* x, int* y, bool* known, bool* visited)
+{
+    if (index < 0 || index >= wmMaxAreaNum) {
+        return false;
+    }
+
+    CityInfo* city = &(wmAreaInfoList[index]);
+    char cityName[40] = "";
+    wmGetAreaName(city, cityName);
+    snprintf(name, nameSize, "%s", cityName);
+    *known = city->state != CITY_STATE_UNKNOWN;
+    *visited = city->visitedState == VisitedState::Visited;
+
+    // The click point is the middle of the town circle.
+    CitySizeDescription* size = &(wmSphereData[city->size]);
+    if (!wmViewPoint(city->x + size->frmImage.getWidth() / 2, city->y + size->frmImage.getHeight() / 2, x, y)) {
+        *x = *y = -1;
+    }
+    return true;
+}
+
+bool wmGetPartyView(int* x, int* y, bool* walking)
+{
+    *walking = wmGenData.isWalking;
+    return wmViewPoint(wmGenData.worldPosX, wmGenData.worldPosY, x, y);
 }
 
 } // namespace fallout

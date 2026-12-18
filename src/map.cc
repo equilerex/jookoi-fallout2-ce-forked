@@ -41,6 +41,7 @@
 #include "scripts.h"
 #include "settings.h"
 #include "sfall_callbacks.h"
+#include "sfall_metarules.h"
 #include "svga.h"
 #include "text_object.h"
 #include "tile.h"
@@ -447,6 +448,8 @@ int mapGetGlobalVar(int var, ProgramValue& value)
 {
     if (var < 0 || var >= gMapGlobalVarsLength) {
         debugPrint("ERROR: attempt to reference map var out of range: %d", var);
+        value.opcode = VALUE_TYPE_INT;
+        value.integerValue = 0;
         return -1;
     }
 
@@ -485,6 +488,8 @@ int mapGetLocalVar(int var, ProgramValue& value)
 {
     if (var < 0 || var >= gMapLocalVarsLength) {
         debugPrint("ERROR: attempt to reference local var out of range: %d", var);
+        value.opcode = VALUE_TYPE_INT;
+        value.integerValue = 0;
         return -1;
     }
 
@@ -781,6 +786,13 @@ const char* mapBuildSavePath(const char* name)
 }
 
 // 0x482924
+void mapGetEnteringLocation(MapElevation* elevation, int* tile, Rotation* rotation)
+{
+    *elevation = gEnteringElevation;
+    *tile = gEnteringTile;
+    *rotation = gEnteringRotation;
+}
+
 int mapSetEnteringLocation(MapElevation elevation, int tile_num, Rotation rotation)
 {
     gEnteringElevation = elevation;
@@ -1196,7 +1208,9 @@ int mapLoadSaved(char* fileName)
     int rc = mapLoadByName(mapName);
 
     if (gameTimeGetTime() >= gMapHeader.lastVisitTime) {
-        if (((gameTimeGetTime() - gMapHeader.lastVisitTime) / GAME_TIME_TICKS_PER_HOUR) >= 24) {
+        int unjamHours = sfallGetUnjamLocksTime();
+        if (unjamHours > 0
+            && ((gameTimeGetTime() - gMapHeader.lastVisitTime) / GAME_TIME_TICKS_PER_HOUR) >= static_cast<unsigned int>(unjamHours)) {
             objectUnjamAll();
         }
 

@@ -1,10 +1,13 @@
 #ifndef PERK_H
 #define PERK_H
 
+#include <vector>
+
 #include "art.h"
 #include "db.h"
 #include "obj_types.h"
 #include "perk_defs.h"
+#include "sfall_perks.h"
 #include "skill_defs.h"
 
 namespace fallout {
@@ -35,11 +38,18 @@ void perksExit();
 int perksLoad(File* stream);
 int perksSave(File* stream);
 int perkAdd(Object* critter, Perk perk);
+bool perkCanAdd(Object* critter, Perk perk);
 int perkAddAtLevel(Object* critter, Perk perk, int level);
 int perkAddForce(Object* critter, Perk perk);
 int perkRemove(Object* critter, Perk perk);
 int perkGetAvailablePerks(Object* critter, int level, Perk* perks);
+void perkGetAvailableExtraPerks(Object* critter, int level, std::vector<SfallFakePerk>& out);
+void perkSetLevelMod(int mod);
+int perkGetLevelMod();
 int perkGetRank(Object* critter, Perk perk);
+// sfall's apply_heaveho_fix, until the next game reset.
+void perkApplyHeaveHoFix();
+bool perkIsHeaveHoFixApplied();
 char* perkGetName(Perk perk);
 int perkGetMaxRank(Perk perk);
 char* perkGetDescription(Perk perk);
@@ -67,6 +77,7 @@ int perkGetComprehensionBonus();
 int perkGetDemolitionExpertBonus();
 int perkGetLivingAnatomyBonus();
 int perkGetPyromaniacBonus();
+void perkSetPyromaniacBonus(int bonus);
 int perkGetStonewallPercent();
 int perkGetWeaponHandlingBonus();
 

@@ -17,6 +17,7 @@
 #include "palette.h"
 #include "scheduler.h"
 #include "svga.h"
+#include "test_agent.h"
 #include "text_font.h"
 #include "win32.h"
 #include "window_manager_private.h"
@@ -124,7 +125,7 @@ WindowManagerErr windowManagerInit(VideoSystemInitProc* videoSystemInitProc, Vid
     }
 
 #ifdef _WIN32
-    if (_GNW95_title_mutex == INVALID_HANDLE_VALUE) {
+    if (!testAgentIsActive() && _GNW95_title_mutex == INVALID_HANDLE_VALUE) {
         return WINDOW_MANAGER_ERR_TITLE_NOT_SET;
     }
 #endif
@@ -240,6 +241,7 @@ WindowManagerErr windowManagerInit(VideoSystemInitProc* videoSystemInitProc, Vid
     window->tx = 0;
     window->ty = 0;
     window->buffer = nullptr;
+    window->overlayBuffer = nullptr;
     window->buttonListHead = nullptr;
     window->hoveredButton = nullptr;
     window->clickedButton = nullptr;
@@ -372,6 +374,7 @@ int windowCreate(int x, int y, int width, int height, ColorWithFlags color, Wind
         color = _colorTable[_GNW_wcolor[colorIndex]] | static_cast<DrawTextFlags>(color & ~0xFFFF);
     }
 
+    window->overlayBuffer = nullptr;
     window->buttonListHead = nullptr;
     window->hoveredButton = nullptr;
     window->clickedButton = nullptr;
@@ -415,6 +418,59 @@ int windowCreate(int x, int y, int width, int height, ColorWithFlags color, Wind
 }
 
 // win_remove
+void windowCreateOverlay(int win)
+{
+    Window* window = windowGetWindow(win);
+    if (window == nullptr || window->overlayBuffer != nullptr) {
+        return;
+    }
+    size_t size = static_cast<size_t>(window->width) * static_cast<size_t>(window->height);
+    window->overlayBuffer = static_cast<unsigned char*>(internal_malloc(size));
+    if (window->overlayBuffer != nullptr) {
+        memset(window->overlayBuffer, 0, size);
+    }
+}
+
+void windowDestroyOverlay(int win)
+{
+    Window* window = windowGetWindow(win);
+    if (window == nullptr || window->overlayBuffer == nullptr) {
+        return;
+    }
+    internal_free(window->overlayBuffer);
+    window->overlayBuffer = nullptr;
+    windowRefresh(win);
+}
+
+void windowClearOverlay(int win, const Rect* rect)
+{
+    Window* window = windowGetWindow(win);
+    if (window == nullptr || window->overlayBuffer == nullptr) {
+        return;
+    }
+    if (rect == nullptr) {
+        memset(window->overlayBuffer, 0, static_cast<size_t>(window->width) * static_cast<size_t>(window->height));
+        windowRefresh(win);
+        return;
+    }
+    int left = std::max(0, rect->left);
+    int top = std::max(0, rect->top);
+    int right = std::min(window->width, rect->left + rect->right);
+    int bottom = std::min(window->height, rect->top + rect->bottom);
+    if (left < right && top < bottom) {
+        for (int y = top; y < bottom; y++) {
+            memset(window->overlayBuffer + y * window->width + left, 0, static_cast<size_t>(right - left));
+        }
+        windowRefresh(win);
+    }
+}
+
+unsigned char* windowGetOverlayBuffer(int win)
+{
+    Window* window = windowGetWindow(win);
+    return window != nullptr ? window->overlayBuffer : nullptr;
+}
+
 // 0x4D6468
 void windowDestroy(int win)
 {
@@ -457,6 +513,11 @@ void windowFree(int win)
 
     if (window->buffer != nullptr) {
         internal_free(window->buffer);
+    }
+
+    if (window->overlayBuffer != nullptr) {
+        internal_free(window->overlayBuffer);
+        window->overlayBuffer = nullptr;
     }
 
     if (window->menuBar != nullptr) {
@@ -867,6 +928,15 @@ void _GNW_win_refresh(Window* window, Rect* rect, unsigned char* dest)
                                 dest + dest_pitch * (clipRect->rect.top - rect->top) + clipRect->rect.left - rect->left,
                                 dest_pitch);
                         }
+                        if (window->overlayBuffer != nullptr) {
+                            blitBufferToBufferTrans(
+                                window->overlayBuffer + clipRect->rect.left - window->rect.left + (clipRect->rect.top - window->rect.top) * window->width,
+                                clipRect->rect.right - clipRect->rect.left + 1,
+                                clipRect->rect.bottom - clipRect->rect.top + 1,
+                                window->width,
+                                dest + dest_pitch * (clipRect->rect.top - rect->top) + clipRect->rect.left - rect->left,
+                                dest_pitch);
+                        }
                     } else {
                         if (_buffering) {
                             if (window->flags & WINDOW_TRANSPARENT) {
@@ -880,6 +950,15 @@ void _GNW_win_refresh(Window* window, Rect* rect, unsigned char* dest)
                             } else {
                                 blitBufferToBuffer(
                                     window->buffer + clipRect->rect.left - window->rect.left + (clipRect->rect.top - window->rect.top) * window->width,
+                                    clipRect->rect.right - clipRect->rect.left + 1,
+                                    clipRect->rect.bottom - clipRect->rect.top + 1,
+                                    window->width,
+                                    _screen_buffer + clipRect->rect.top * (_scr_size.right - _scr_size.left + 1) + clipRect->rect.left,
+                                    _scr_size.right - _scr_size.left + 1);
+                            }
+                            if (window->overlayBuffer != nullptr) {
+                                blitBufferToBufferTrans(
+                                    window->overlayBuffer + clipRect->rect.left - window->rect.left + (clipRect->rect.top - window->rect.top) * window->width,
                                     clipRect->rect.right - clipRect->rect.left + 1,
                                     clipRect->rect.bottom - clipRect->rect.top + 1,
                                     window->width,
@@ -1322,7 +1401,8 @@ void programWindowSetTitle(const char* title)
     }
 
 #ifdef _WIN32
-    if (_GNW95_title_mutex == INVALID_HANDLE_VALUE) {
+    // Test runs may run next to each other and next to a game being played.
+    if (!testAgentIsActive() && _GNW95_title_mutex == INVALID_HANDLE_VALUE) {
         _GNW95_title_mutex = CreateMutexA(nullptr, TRUE, title);
         if (GetLastError() != ERROR_SUCCESS) {
             _GNW95_already_running = true;
@@ -1343,6 +1423,11 @@ void programWindowSetTitle(const char* title)
 bool showMessageBox(const char* text)
 {
     debugPrint("showMessageBox: %s\n", text);
+    // A system box would block an unattended run. The log line reaches the driver.
+    if (testAgentIsActive()) {
+        debugPrint("\nshowMessageBox skipped: %s\n", text);
+        return true;
+    }
     SDL_Cursor* prev = SDL_GetCursor();
     SDL_Cursor* cursor = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_ARROW);
     SDL_SetCursor(cursor);

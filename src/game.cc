@@ -70,6 +70,7 @@
 #include "stat.h"
 #include "string_utils.h"
 #include "svga.h"
+#include "test_agent.h"
 #include "text_font.h"
 #include "tile.h"
 #include "trait.h"
@@ -665,7 +666,12 @@ int gameHandleKey(int eventCode, bool isInCombatMode)
     case KEY_LOWERCASE_A:
         if (interfaceBarEnabled()) {
             if (!isInCombatMode) {
-                _combat(nullptr);
+                if (combatIsBlocked()) {
+                    char message[] = "You cannot enter combat at this time.";
+                    displayMonitorAddMessage(message);
+                } else {
+                    _combat(nullptr);
+                }
             }
         }
         break;
@@ -1027,6 +1033,10 @@ int gameSetGlobalVar(GameGlobalVar var, int value)
     if (!globalVariableIsValid(var)) {
         debugPrint("ERROR: attempt to reference global var out of range: %d", var);
         return -1;
+    }
+
+    if (gGameGlobalVars[var] != value) {
+        testAgentHandleGlobalVar(static_cast<int>(var), gGameGlobalVars[var], value);
     }
 
     // SFALL: Display karma changes.

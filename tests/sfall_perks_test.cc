@@ -6,7 +6,14 @@
 #include <cstring>
 #include <string>
 
+#include "obj_types.h"
+#include "perk_defs.h"
+
 namespace fallout {
+
+Object* gDude = nullptr;
+void perkAddEffect(Object*, Perk) { }
+void perkRemoveEffect(Object*, Perk) { }
 
 size_t fileRead(void* buffer, size_t size, size_t count, File* stream)
 {
@@ -203,7 +210,11 @@ int main()
     sfallPerksEndSelection(false);
     assert(sfallPerksGetFakePerkRank("Low Blood Pressure") == 0);
     choice.ownerId = 123;
-    assert(!sfallPerksSelectPerk(choice));
+    sfallPerksBeginSelection();
+    assert(sfallPerksSelectPerk(choice));
+    assert(sfallPerksGetFakePerkRank("Low Blood Pressure", 123) == 1);
+    sfallPerksEndSelection(false);
+    assert(sfallPerksGetFakePerkRank("Low Blood Pressure", 123) == 0);
     choice.ownerId = 0;
 
     // Selected ranks and selectable cards survive serialization; the undo
@@ -226,5 +237,24 @@ int main()
     sfallPerksSetFakePerk("Reset", 1, 154, "");
     sfallPerksReset();
     assert(sfallPerksGetFakePerks().empty());
+    // Fork additions: fake traits, lookup by id, perkbox state.
+    sfallPerksSetFakeTrait("Night Person", 5, 154, "Trait");
+    assert(sfallPerksGetFakeTraitRank("Night Person") == 1);
+    assert(sfallPerksGetFakeTraitRank(nullptr) == 0);
+    assert(sfallPerksGetFakePerkRank("Night Person") == 0);
+    sfallPerksSetFakeTrait("Night Person", 0, 0, "");
+    assert(sfallPerksGetFakeTraits().empty());
+    assert(sfallPerksGetFakePerkRankById(-1) == 0);
+    assert(sfallPerksGetFakePerkRankById(12345) == 0);
+    sfallPerksSetSelectablePerk("Cleared", 1, 154, "");
+    sfallPerksClearSelectablePerks();
+    assert(sfallPerksGetSelectablePerks().empty());
+    sfallPerksSetHideRealPerks(true);
+    sfallPerksSetPerkboxTitle("Mutations");
+    assert(sfallPerksGetHideRealPerks());
+    assert(strcmp(sfallPerksGetPerkboxTitle(), "Mutations") == 0);
+    sfallPerksReset();
+    assert(!sfallPerksGetHideRealPerks());
+    assert(strcmp(sfallPerksGetPerkboxTitle(), "") == 0);
     puts("sfall fake perks: all checks passed");
 }

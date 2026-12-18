@@ -42,10 +42,12 @@
 #include "queue.h"
 #include "scan_unimplemented.h"
 #include "sfall_arrays.h"
+#include "sfall_config.h"
 #include "sfall_global_scripts.h"
 #include "sfall_script_hooks.h"
 #include "stat.h"
 #include "svga.h"
+#include "test_agent.h"
 #include "tile.h"
 #include "window.h"
 #include "window_manager.h"
@@ -475,6 +477,16 @@ int gameTimeEventProcess(Object* obj, void* data)
 // 0x4A3690
 int _scriptsCheckGameEvents(GameMovie* moviePtr, int window)
 {
+    int disableArroyoEvents = 0;
+    if (gSfallConfigInitialized
+        && configGetInt(&gSfallConfig, SFALL_CONFIG_MISC_KEY, SFALL_CONFIG_DISABLE_ARROYO_EVENTS_KEY, &disableArroyoEvents)
+        && disableArroyoEvents != 0) {
+        if (moviePtr != nullptr) {
+            *moviePtr = MOVIE_INVALID;
+        }
+        return 0;
+    }
+
     GameMovie movie = MOVIE_INVALID;
     GameMovieFlags movieFlags = GameMovieFlags::FadeIn | GameMovieFlags::FadeOut | GameMovieFlags::PauseMusic;
     bool endgame = false;
@@ -887,7 +899,7 @@ bool scriptContextGetLocalVar(Program* program, int variable, ProgramValue& valu
 {
     if (variable < 0) {
         value.opcode = VALUE_TYPE_INT;
-        value.integerValue = -1;
+        value.integerValue = 0;
         return false;
     }
 
@@ -901,7 +913,7 @@ bool scriptContextGetLocalVar(Program* program, int variable, ProgramValue& valu
     ScriptContextRef context;
     if (!scriptContextResolve(program, &context)) {
         value.opcode = VALUE_TYPE_INT;
-        value.integerValue = -1;
+        value.integerValue = 0;
         return false;
     }
 
@@ -911,7 +923,7 @@ bool scriptContextGetLocalVar(Program* program, int variable, ProgramValue& valu
     }
 
     value.opcode = VALUE_TYPE_INT;
-    value.integerValue = -1;
+    value.integerValue = 0;
     return false;
 }
 
@@ -1636,6 +1648,8 @@ int scriptExecProc(int sid, ScriptProc proc)
     if ((program->flags & (PROGRAM_FLAG_FATAL_ERROR | PROGRAM_FLAG_CHILD_CALL | PROGRAM_FLAG_CHILD_SPAWN)) != 0) {
         return 0;
     }
+
+    testAgentHandleScriptProc(script->owner, proc, script->index & 0xFFFFFF);
 
     if (script->target == nullptr) {
         script->target = script->owner;
@@ -3268,7 +3282,7 @@ int scriptGetLocalVar(int sid, int variable, ProgramValue& value)
     Script* script;
     if (scriptGetScript(sid, &script) == -1) {
         value.opcode = VALUE_TYPE_INT;
-        value.integerValue = -1;
+        value.integerValue = 0;
         return -1;
     }
 
@@ -3284,9 +3298,13 @@ int scriptGetLocalVar(int sid, int variable, ProgramValue& value)
 
         if (mapGetLocalVar(script->localVarsOffset + variable, value) == -1) {
             value.opcode = VALUE_TYPE_INT;
-            value.integerValue = -1;
+            value.integerValue = 0;
             return -1;
         }
+    } else {
+        // As in the original game and sfall: no local vars reads as -1.
+        value.opcode = VALUE_TYPE_INT;
+        value.integerValue = -1;
     }
 
     return 0;

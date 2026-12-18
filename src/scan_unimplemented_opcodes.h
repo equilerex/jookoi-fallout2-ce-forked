@@ -42,6 +42,10 @@ bool is_implemented_hook(int hookId)
     case 9: // HOOK_REMOVEINVENOBJ
     case 10: // HOOK_BARTERPRICE
     case 11: // HOOK_MOVECOST
+    case 12: // HOOK_HEXMOVEBLOCKING
+    case 13: // HOOK_HEXAIBLOCKING
+    case 14: // HOOK_HEXSHOOTBLOCKING
+    case 15: // HOOK_HEXSIGHTBLOCKING
     case 16: // HOOK_ITEMDAMAGE
     case 17: // HOOK_AMMOCOST
     case 18: // HOOK_USEOBJ
@@ -54,6 +58,7 @@ bool is_implemented_hook(int hookId)
     case 25: // HOOK_INVENWIELD
     case 26: // HOOK_ADJUSTFID
     case 27: // HOOK_COMBATTURN
+    case 29: // HOOK_SETGLOBALVAR
     case 30: // HOOK_RESTTIMER
     case 31: // HOOK_GAMEMODECHANGE
     case 32: // HOOK_USEANIMOBJ
@@ -496,7 +501,7 @@ void check_int_data(
         auto opcode = fallout::stackReadInt16(data, i);
         if (!((opcode >> 8) & 0x80)) {
             scan_errors[fName].insert("ERROR: Wrong opcode " + toHexString(opcode) + " at pos=" + toHexString(i));
-            printf("ERROR: Wrong opcode %x in file %s at pos=0x%lx\n", opcode, fName.c_str(), i);
+            printf("ERROR: Wrong opcode %x in file %s at pos=0x%zx\n", opcode, fName.c_str(), i);
             return;
         };
         unsigned int opcodeIndex = opcode & 0x3FF;
@@ -516,7 +521,7 @@ void check_int_data(
                 }
             } else {
                 scan_errors[fName].insert("ERROR: Unknown usage of register_hook at pos=" + toHexString(i));
-                printf("ERROR: Unknown usage of register_hook in file %s at pos=0x%lx\n", fName.c_str(), i);
+                printf("ERROR: Unknown usage of register_hook in file %s at pos=0x%zx\n", fName.c_str(), i);
                 return;
             }
         } else if (opcodeIndex == 0x262 || opcodeIndex == 0x27d) { // register_hook_proc / register_hook_proc_spec
@@ -528,7 +533,7 @@ void check_int_data(
                 }
             } else {
                 scan_errors[fName].insert("ERROR: Unknown usage of register_hook_proc at pos=" + toHexString(i));
-                printf("ERROR: Unknown usage of register_hook_proc in file %s at pos=0x%lx\n", fName.c_str(), i);
+                printf("ERROR: Unknown usage of register_hook_proc in file %s at pos=0x%zx\n", fName.c_str(), i);
                 return;
             }
         }

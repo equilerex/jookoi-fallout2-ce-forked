@@ -4,6 +4,7 @@
 #include <stdio.h>
 
 #include <algorithm>
+#include <cmath>
 #include <string_view>
 
 #include "art.h"
@@ -191,6 +192,9 @@ int statsReset()
     pcStatsReset();
     statResetBounds();
     statResetUnspentApBonuses();
+    statSetXpMod(100);
+    statSetSwiftLearnerMod(5);
+    statSetHpPerLevelMod(2);
 
     return 0;
 }
@@ -948,14 +952,38 @@ int pcAddExperience(int xp, int* xpGained)
     return pcAddExperienceWithOptions(xp, true, xpGained);
 }
 
+static int gSfallXpMod = 100;
+static int gSfallSwiftLearnerMod = 5;
+static int gSfallHpPerLevelMod = 2;
+
+void statSetXpMod(int percentage)
+{
+    gSfallXpMod = percentage & 0xFFFF;
+}
+
+void statSetSwiftLearnerMod(int bonus)
+{
+    gSfallSwiftLearnerMod = bonus;
+}
+
+void statSetHpPerLevelMod(int mod)
+{
+    gSfallHpPerLevelMod = mod;
+}
+
 // 0x4AFAB8
 int pcAddExperienceWithOptions(int xp, bool doParty, int* xpGained)
 {
+    if (gSfallXpMod != 100) {
+        // Rounds to nearest, as sfall.
+        xp = static_cast<int>(std::lrintf(xp * (gSfallXpMod / 100.0f)));
+    }
+
     int oldXp = gPcStatValues[PC_STAT_EXPERIENCE];
 
     int newXp = gPcStatValues[PC_STAT_EXPERIENCE];
     newXp += xp;
-    newXp += perkGetRank(gDude, PERK_SWIFT_LEARNER) * 5 * xp / 100;
+    newXp += perkGetRank(gDude, PERK_SWIFT_LEARNER) * gSfallSwiftLearnerMod * xp / 100;
 
     if (newXp < gPcStatDescriptions[PC_STAT_EXPERIENCE].minimumValue) {
         newXp = gPcStatDescriptions[PC_STAT_EXPERIENCE].minimumValue;
@@ -991,7 +1019,7 @@ int pcAddExperienceWithOptions(int xp, bool doParty, int* xpGained)
             // NOTE: Uninline.
             int endurance = critterGetBaseStatWithTraitModifier(gDude, STAT_ENDURANCE);
 
-            int hpPerLevel = endurance / 2 + 2;
+            int hpPerLevel = endurance / 2 + gSfallHpPerLevelMod;
             hpPerLevel += perkGetRank(gDude, PERK_LIFEGIVER) * perkGetLifegiverBonus();
 
             int bonusHp = critterGetBonusStat(gDude, STAT_MAXIMUM_HIT_POINTS);

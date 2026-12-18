@@ -34,10 +34,12 @@
 #include "queue.h"
 #include "random.h"
 #include "scripts.h"
+#include "sfall_config.h"
 #include "sfall_script_hooks.h"
 #include "skill.h"
 #include "stat.h"
 #include "string_utils.h"
+#include "test_agent.h"
 #include "tile.h"
 #include "worldmap.h"
 
@@ -63,7 +65,7 @@ static int _check_door_state(Object* door, Object* obj2);
 static bool _obj_is_portal(Object* obj);
 static bool _obj_is_lockable(Object* obj);
 static int objectOpenClose(Object* obj);
-static bool objectIsJammed(Object* obj);
+bool objectIsJammed(Object* obj);
 
 // Accessed but not really used
 //
@@ -725,7 +727,7 @@ static int _obj_remove_from_inven(Object* critter, Object* item, bool runInvenWi
         }
     }
 
-    int rc = itemRemove(critter, item, 1);
+    int rc = itemRemoveWithReason(critter, item, 1, RemoveInventoryObjectHookReason::ItemRemovedInventory);
 
     if (appearanceUpdateType >= 2) {
         tileWindowRefreshRect(&updatedRect, critter->elevation);
@@ -1191,7 +1193,7 @@ static int _protinstTestDroppedExplosive(Object* explosiveItem)
         attackInit(&attack, gDude, nullptr, HIT_MODE_PUNCH, HIT_LOCATION_TORSO);
         attack.attackerFlags = DAM_HIT;
         attack.tile = gDude->tile;
-        _compute_explosion_on_extras(&attack, 0, 0, 1);
+        _compute_explosion_on_extras(&attack, 0, 0, 1, 1);
 
         int team = gDude->data.critter.combat.team;
         Object* watcher = nullptr;
@@ -1230,7 +1232,7 @@ UseItemResultCode objectUseItem(Object* userObj, Object* item)
         Object* root = objectGetOwner(item);
         if (root != nullptr) {
             ObjectFlags flags = item->flags & OBJECT_IN_ANY_HAND;
-            itemRemoveWithReason(root, item, 1, RemoveInventoryObjectHookReason::UseObj);
+            itemRemoveWithReason(root, item, 1, RemoveInventoryObjectHookReason::UseObjInterface);
             Object* replacementItem = itemReplace(root, item, flags);
             if (root == gDude) {
                 InterfaceItemAction leftItemAction;
@@ -1360,6 +1362,17 @@ UseItemResultCode objectUseItemOnInternal(Object* critter, Object* targetObj, Ob
     int hookResult = scriptHooks_UseItemOn(critter, targetObj, item);
     if (hookResult != -1) {
         return static_cast<UseItemResultCode>(hookResult);
+    }
+
+    int superStimExploitFix = 0;
+    configGetInt(&gSfallConfig, SFALL_CONFIG_MISC_KEY, "SuperStimExploitFix", &superStimExploitFix, 0);
+    if (superStimExploitFix != 0
+        && ProtoId(item) == ItemProtoTypeId::SuperStimpak
+        && targetObj != nullptr
+        && ProtoId(targetObj).objectType() == OBJ_TYPE_CRITTER
+        && targetObj->data.critter.hp >= critterGetStat(targetObj, STAT_MAXIMUM_HIT_POINTS)) {
+        displayMonitorAddMessage("You cannot use this item on someone who is not injured!");
+        return USE_ITEM_RESULT_ERROR;
     }
 
     int messageId = -1;
@@ -1722,6 +1735,7 @@ static int useStairs(Object* user, Object* stairs)
 // 0x49CAF4
 static int _set_door_state_open(Object* door, Object* obj2)
 {
+    testAgentHandleDoor(door, true);
     door->data.scenery.door.openFlags |= DOOR_FLAG_OPEN;
     return 0;
 }
@@ -1729,6 +1743,7 @@ static int _set_door_state_open(Object* door, Object* obj2)
 // 0x49CB04
 static int _set_door_state_closed(Object* door, Object* obj2)
 {
+    testAgentHandleDoor(door, false);
     door->data.scenery.door.openFlags &= ~DOOR_FLAG_OPEN;
     return 0;
 }
@@ -2224,7 +2239,7 @@ int objectClose(Object* obj)
 }
 
 // 0x49D410
-static bool objectIsJammed(Object* obj)
+bool objectIsJammed(Object* obj)
 {
     if (!_obj_is_lockable(obj)) {
         return false;

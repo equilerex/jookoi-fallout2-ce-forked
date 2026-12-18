@@ -12,6 +12,8 @@
 #include "platform_compat.h"
 #include "scripts.h"
 #include "sfall_arrays.h"
+#include "sfall_config.h"
+#include "sfall_filesystem.h"
 #include "sfall_global_vars.h"
 #include "sfall_perks.h"
 
@@ -22,6 +24,25 @@ namespace fallout {
  */
 void sfallLoadMods()
 {
+    // SFALL: [ExtraPatches] PatchFile0..PatchFile99 from ddraw.ini, loaded before mods_order.txt.
+    char patchKey[16];
+    for (int index = 0; index < 100; index++) {
+        snprintf(patchKey, sizeof(patchKey), "PatchFile%d", index);
+        char* patchPath = nullptr;
+        if (!configGetString(&gSfallConfig, "ExtraPatches", patchKey, &patchPath)
+            || patchPath == nullptr || patchPath[0] == '\0') {
+            continue;
+        }
+        char normalizedPatch[COMPAT_MAX_PATH];
+        strncpy(normalizedPatch, patchPath, sizeof(normalizedPatch) - 1);
+        normalizedPatch[sizeof(normalizedPatch) - 1] = '\0';
+        compat_windows_path_to_native(normalizedPatch);
+        if (compat_access(normalizedPatch, 0) == 0) {
+            debugPrint("Loading extra patch %s\n", normalizedPatch);
+            dbOpen(normalizedPatch, nullptr);
+        }
+    }
+
     // SFALL: additional mods from the mods directory / mods_order.txt
     const char* modsPath = "mods";
     const char* loadOrderFilename = "mods_order.txt";
@@ -184,12 +205,18 @@ bool sfallSaveGameData(File* stream)
         }
     }
 
+    if (!sfallFileSystemSave(stream)) {
+        debugPrint("LOADSAVE (SFALL): ** Error saving virtual filesystem **\n");
+        return false;
+    }
+
     return true;
 }
 
 bool sfallLoadGameData(File* stream)
 {
     sfallPerksReset();
+    sfallFileSystemReset();
     if (!sfall_gl_vars_load(stream)) {
         debugPrint("LOADSAVE (SFALL): ** Error loading global vars **\n");
         return false;
@@ -241,6 +268,13 @@ bool sfallLoadGameData(File* stream)
             drugPids.push_back(drugPid);
         }
         drugEffectEventsSetLoadedPids(drugPids);
+    }
+
+    if (fileTell(stream) < fileGetSize(stream)) {
+        if (!sfallFileSystemLoad(stream)) {
+            debugPrint("LOADSAVE (SFALL): ** Error loading virtual filesystem **\n");
+            return false;
+        }
     }
 
     return true;

@@ -38,6 +38,7 @@
 #include "scheduler.h"
 #include "scripts.h"
 #include "settings.h"
+#include "sfall_metarules.h"
 #include "sfall_script_hooks.h"
 #include "stat.h"
 #include "svga.h"
@@ -1396,7 +1397,10 @@ static void pipboyWindowQuestList(int selectedLocationIndex)
 
                     PipboyTextOptions flags;
                     Color color;
-                    if (gGameGlobalVars[questDescription->gvar] < questDescription->completedThreshold) {
+                    if (sfallIsQuestFailed(questDescription->gvar, gGameGlobalVars[questDescription->gvar])) {
+                        flags = PipboyTextOptions::StrikeThrough;
+                        color = COLOR_RED;
+                    } else if (gGameGlobalVars[questDescription->gvar] < questDescription->completedThreshold) {
                         flags = PipboyTextOptions::None;
                         color = COLOR_GREEN;
                     } else {
@@ -2183,6 +2187,8 @@ static void pipboyHandleAlarmClock(int eventCode)
         case PIPBOY_REST_DURATION_UNTIL_HEALED:
         case PIPBOY_REST_DURATION_UNTIL_PARTY_HEALED:
             pipboyRest(0, 0, duration);
+            break;
+        case PIPBOY_REST_DURATION_COUNT:
             break;
         }
 

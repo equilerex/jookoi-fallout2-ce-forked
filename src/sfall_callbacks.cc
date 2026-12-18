@@ -7,9 +7,11 @@
 #include "game_dialog.h"
 #include "interface.h"
 #include "inventory.h"
+#include "perk.h"
 #include "reaction.h"
 #include "script_sound.h"
 #include "sfall_filesystem.h"
+#include "sfall_metarules.h"
 #include "sfall_object_name.h"
 #include "sfall_perks.h"
 #include "sfall_script_hooks.h"
@@ -37,6 +39,8 @@ void sfallOnAfterGameInit()
 void sfallOnGameExit()
 {
     scriptSoundExit();
+    // Removes the temp files that back virtual files.
+    sfallFileSystemReset();
     return;
 }
 
@@ -48,8 +52,10 @@ void sfallOnGameReset()
     reactionResetThresholds();
     scriptSoundReset();
     sfallFileSystemReset();
+    sfallMetarulesReset();
     sfallObjectNameReset();
     sfallPerksReset();
+    perkSetPyromaniacBonus(5);
     statResetUnspentApBonuses();
     return;
 }

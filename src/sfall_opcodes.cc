@@ -52,6 +52,7 @@
 #include "stat.h"
 #include "svga.h"
 #include "tile.h"
+#include "trait.h"
 #include "window_manager.h"
 #include "worldmap.h"
 
@@ -2133,8 +2134,7 @@ static void op_has_fake_perk(Program* program)
     if (value.isString()) {
         programStackPushInteger(program, sfallPerksGetFakePerkRank(value.asString(program)));
     } else {
-        // Integer extra-perk IDs require the extended Perks.ini subsystem.
-        programStackPushInteger(program, 0);
+        programStackPushInteger(program, sfallPerksGetFakePerkRankById(value.asInt()));
     }
 }
 
@@ -2150,9 +2150,13 @@ static void op_set_selectable_perk(Program* program)
 static void op_perk_add_mode(Program* program)
 {
     int mode = programStackPopInteger(program);
-    if (mode != 2) {
-        programPrintError("perk_add_mode: only mode 2 is supported");
-    }
+    sfallPerksSetAddMode(mode);
+}
+
+static void op_set_perk_level_mod(Program* program)
+{
+    int mod = programStackPopInteger(program);
+    perkSetLevelMod(mod);
 }
 
 static void op_set_fake_trait(Program* program)
@@ -2162,7 +2166,265 @@ static void op_set_fake_trait(Program* program)
     int active = programStackPopInteger(program);
     char* name = programStackPopString(program);
 
-    programPrintError("set_fake_trait: not implemented!");
+    sfallPerksSetFakeTrait(name, active, image, desc);
+}
+
+static void op_has_fake_trait(Program* program)
+{
+    char* name = programStackPopString(program);
+    programStackPushInteger(program, sfallPerksGetFakeTraitRank(name));
+}
+
+static void op_set_perkbox_title(Program* program)
+{
+    char* title = programStackPopString(program);
+    sfallPerksSetPerkboxTitle(title);
+}
+
+static void op_hide_real_perks(Program* program)
+{
+    sfallPerksSetHideRealPerks(true);
+}
+
+static void op_show_real_perks(Program* program)
+{
+    sfallPerksSetHideRealPerks(false);
+}
+
+static void op_get_perk_available(Program* program)
+{
+    int perk = programStackPopInteger(program);
+    programStackPushInteger(program, (gDude != nullptr && perkCanAdd(gDude, static_cast<Perk>(perk))) ? 1 : 0);
+}
+
+static void op_remove_trait(Program* program)
+{
+    int traitId = programStackPopInteger(program);
+    Trait t1 = static_cast<Trait>(-1);
+    Trait t2 = static_cast<Trait>(-1);
+    traitsGetSelected(&t1, &t2);
+    bool changed = false;
+    if (static_cast<int>(t1) == traitId) {
+        t1 = t2;
+        t2 = static_cast<Trait>(-1);
+        changed = true;
+    } else if (static_cast<int>(t2) == traitId) {
+        t2 = static_cast<Trait>(-1);
+        changed = true;
+    }
+    if (changed) {
+        traitsSetSelected(t1, t2);
+        if (gDude != nullptr) {
+            critterUpdateDerivedStats(gDude);
+        }
+    }
+}
+
+static void op_apply_heaveho_fix(Program* program)
+{
+    perkApplyHeaveHoFix();
+}
+
+static void op_set_hp_per_level_mod(Program* program)
+{
+    int mod = programStackPopInteger(program);
+    statSetHpPerLevelMod(mod);
+}
+
+static void op_set_palette(Program* program)
+{
+    char* path = programStackPopString(program);
+    if (path != nullptr && path[0] != '\0') {
+        colorPaletteLoad(path);
+    }
+}
+
+static void op_set_base_hit_chance_mod(Program* program)
+{
+    int mod = programStackPopInteger(program);
+    int maxPercentage = programStackPopInteger(program);
+    combatSetBaseHitChanceMod(maxPercentage, mod);
+}
+
+static void op_set_critter_hit_chance_mod(Program* program)
+{
+    int mod = programStackPopInteger(program);
+    int maxPercentage = programStackPopInteger(program);
+    Object* critter = static_cast<Object*>(programStackPopPointer(program));
+    combatSetCritterHitChanceMod(critter, maxPercentage, mod);
+}
+
+static void op_get_last_target(Program* program)
+{
+    Object* critter = static_cast<Object*>(programStackPopPointer(program));
+    if (critter != nullptr && ProtoId(critter).objectType() == OBJ_TYPE_CRITTER) {
+        programStackPushPointer(program, combatGetLastTarget(critter));
+    } else {
+        programStackPushInteger(program, 0);
+    }
+}
+
+static void op_set_object_knockback(Program* program, int mode)
+{
+    ProgramValue valArg = programStackPopValue(program);
+    int type = programStackPopInteger(program);
+    Object* object = static_cast<Object*>(programStackPopPointer(program));
+    if (object == nullptr) {
+        return;
+    }
+    if (mode != 0) {
+        if (ProtoId(object).objectType() != OBJ_TYPE_CRITTER) {
+            return;
+        }
+    } else {
+        if (ProtoId(object).objectType() != OBJ_TYPE_ITEM) {
+            return;
+        }
+    }
+    double val = valArg.isFloat() ? static_cast<double>(valArg.asFloat()) : static_cast<double>(valArg.asInt());
+    combatSetKnockbackMod(object, type, val, mode);
+}
+
+static void op_set_weapon_knockback(Program* program)
+{
+    op_set_object_knockback(program, 0);
+}
+
+static void op_set_target_knockback(Program* program)
+{
+    op_set_object_knockback(program, 1);
+}
+
+static void op_set_attacker_knockback(Program* program)
+{
+    op_set_object_knockback(program, 2);
+}
+
+static void op_remove_weapon_knockback(Program* program)
+{
+    Object* object = static_cast<Object*>(programStackPopPointer(program));
+    combatRemoveKnockbackMod(object, 0);
+}
+
+static void op_remove_target_knockback(Program* program)
+{
+    Object* object = static_cast<Object*>(programStackPopPointer(program));
+    combatRemoveKnockbackMod(object, 1);
+}
+
+static void op_remove_attacker_knockback(Program* program)
+{
+    Object* object = static_cast<Object*>(programStackPopPointer(program));
+    combatRemoveKnockbackMod(object, 2);
+}
+
+static void op_set_hit_chance_max(Program* program)
+{
+    int percentage = programStackPopInteger(program);
+    combatSetHitChanceMax(percentage);
+}
+
+static void op_set_pyromaniac_mod(Program* program)
+{
+    int bonus = programStackPopInteger(program);
+    perkSetPyromaniacBonus(bonus);
+}
+
+static void op_set_xp_mod(Program* program)
+{
+    int percentage = programStackPopInteger(program);
+    statSetXpMod(percentage);
+}
+
+static void op_set_swiftlearner_mod(Program* program)
+{
+    int bonus = programStackPopInteger(program);
+    statSetSwiftLearnerMod(bonus);
+}
+
+static void op_block_combat(Program* program)
+{
+    int enable = programStackPopInteger(program);
+    combatSetBlocked(enable != 0);
+}
+
+static void op_force_graphics_refresh(Program* program)
+{
+    programStackPopInteger(program);
+}
+
+// sfall reads and writes the engine variable wmWorldOffsetX/Y (0x51DE2C), the world map scroll offset.
+static void op_get_viewport_x(Program* program)
+{
+    int x = 0;
+    int y = 0;
+    wmGetWorldOffset(&x, &y);
+    programStackPushInteger(program, x);
+}
+
+static void op_get_viewport_y(Program* program)
+{
+    int x = 0;
+    int y = 0;
+    wmGetWorldOffset(&x, &y);
+    programStackPushInteger(program, y);
+}
+
+static void op_set_viewport_x(Program* program)
+{
+    int value = programStackPopInteger(program);
+    int x = 0;
+    int y = 0;
+    wmGetWorldOffset(&x, &y);
+    wmSetWorldOffset(value, y);
+}
+
+static void op_set_viewport_y(Program* program)
+{
+    int value = programStackPopInteger(program);
+    int x = 0;
+    int y = 0;
+    wmGetWorldOffset(&x, &y);
+    wmSetWorldOffset(x, value);
+}
+
+static void op_get_last_attacker(Program* program)
+{
+    Object* critter = static_cast<Object*>(programStackPopPointer(program));
+    if (critter != nullptr && ProtoId(critter).objectType() == OBJ_TYPE_CRITTER) {
+        programStackPushPointer(program, combatGetLastAttacker(critter));
+    } else {
+        programStackPushInteger(program, 0);
+    }
+}
+
+static void op_graphics_funcs_available(Program* program)
+{
+    programStackPushInteger(program, 0);
+}
+
+static void op_available_global_script_types(Program* program)
+{
+    // CE supports global script modes 0..3.
+    programStackPushInteger(program, 0x0F);
+}
+
+static void op_get_kill_counter(Program* program)
+{
+    int critterType = programStackPopInteger(program);
+    programStackPushInteger(program, killsGetByType(static_cast<KillType>(critterType)));
+}
+
+static void op_mod_kill_counter(Program* program)
+{
+    int amount = programStackPopInteger(program);
+    int critterType = programStackPopInteger(program);
+    killsModByType(static_cast<KillType>(critterType), amount);
+}
+
+static void op_clear_selectable_perks(Program* program)
+{
+    sfallPerksClearSelectablePerks();
 }
 
 static void op_show_iface_tag(Program* program)
@@ -2173,6 +2435,8 @@ static void op_show_iface_tag(Program* program)
         DudeState state = static_cast<DudeState>(tag);
         switch (state) {
         case DUDE_STATE_SNEAKING:
+        case DUDE_STATE_POISONED:
+        case DUDE_STATE_RADIATED:
         case DUDE_STATE_LEVEL_UP_AVAILABLE:
         case DUDE_STATE_ADDICTED:
             dudeEnableState(state);
@@ -2194,6 +2458,8 @@ static void op_hide_iface_tag(Program* program)
         DudeState state = static_cast<DudeState>(tag);
         switch (state) {
         case DUDE_STATE_SNEAKING:
+        case DUDE_STATE_POISONED:
+        case DUDE_STATE_RADIATED:
         case DUDE_STATE_LEVEL_UP_AVAILABLE:
         case DUDE_STATE_ADDICTED:
             dudeDisableState(state);
@@ -2247,10 +2513,8 @@ static void op_register_hook(Program* program)
     }
 }
 
-static void op_register_hook_proc(Program* program)
+static void registerHookProcCommon(Program* program, const char* opcodeName, bool spec)
 {
-    constexpr char opcodeName[] = "register_hook_proc";
-
     int procedureIndex = programStackPopInteger(program);
     int hookId = programStackPopInteger(program);
     if (hookId < 0 || hookId >= HOOK_COUNT) {
@@ -2266,17 +2530,25 @@ static void op_register_hook_proc(Program* program)
         return;
     }
 
-    // Note: in sfall, register_hook_proc by default adds the next hook to the beginning of the hook order.
-    // Meaning the last script to be registered will be executed first.
-    // There was a special opcode `register_hook_proc_spec` that adds to the end of hook order instead.
-    // In CE we assume that this order shouldn't matter, and giving script a choice like that doesn't solve anything, since several scripts from different mods can use either opcode.
-
-    // Global script order is entirely based off script file name sorting and when user installs scripts from different mods, there's no way to ensure a "proper" order,
-    // without some kind of script-dependency system, which we don't have.
-    // So let's just simply use the direct order.
-    if (!scriptHooksRegister(program, static_cast<HookType>(hookId), procedureIndex)) {
+    if (!scriptHooksRegister(program, static_cast<HookType>(hookId), procedureIndex, spec)) {
         programPrintError("%s(%d, %d): failed", opcodeName, hookId, procedureIndex);
     }
+}
+
+static void op_register_hook_proc(Program* program)
+{
+    registerHookProcCommon(program, "register_hook_proc", false);
+}
+
+static void op_register_hook_proc_spec(Program* program)
+{
+    registerHookProcCommon(program, "register_hook_proc_spec", true);
+}
+
+// 0x81ea - int init_hook(): 1 during the first run of an hs_*.int hook script.
+static void op_init_hook(Program* program)
+{
+    programStackPushInteger(program, sfall_gl_scr_is_running_hook_script_start() ? 1 : 0);
 }
 
 ScriptHookCall* hookOpcodeGetCurrentCall(const char* opcodeName)
@@ -2337,6 +2609,10 @@ static void op_set_sfall_return(Program* program)
     const auto hookCall = hookOpcodeGetCurrentCall(opcodeName);
     if (hookCall == nullptr) return;
 
+    if (hookCall->hookType() == HOOK_SETGLOBALVAR && !value.isInt()) {
+        return;
+    }
+
     if (hookCall->numScriptReturnValues() >= hookCall->maxReturnValues()) {
         programPrintError("%s: trying to add next return value while only %d is expected", opcodeName, hookCall->maxReturnValues());
         return;
@@ -2361,8 +2637,7 @@ static void op_fs_create(Program* program)
 {
     int size = programStackPopInteger(program);
     char* path = programStackPopString(program);
-    programPrintError("fs_create: not implemented!");
-    programStackPushInteger(program, -1);
+    programStackPushInteger(program, sfallFileSystemCreate(path, size));
 }
 
 static void op_fs_delete(Program* program)
@@ -2371,16 +2646,127 @@ static void op_fs_delete(Program* program)
     sfallFileSystemDelete(id);
 }
 
+static void op_fs_size(Program* program)
+{
+    int id = programStackPopInteger(program);
+    programStackPushInteger(program, sfallFileSystemSize(id));
+}
+
+static void op_fs_pos(Program* program)
+{
+    int id = programStackPopInteger(program);
+    programStackPushInteger(program, sfallFileSystemPos(id));
+}
+
+static void op_fs_seek(Program* program)
+{
+    int pos = programStackPopInteger(program);
+    int id = programStackPopInteger(program);
+    sfallFileSystemSeek(id, pos);
+}
+
+static void op_fs_resize(Program* program)
+{
+    int size = programStackPopInteger(program);
+    int id = programStackPopInteger(program);
+    sfallFileSystemResize(id, size);
+}
+
+static void op_fs_write_byte(Program* program)
+{
+    int data = programStackPopInteger(program);
+    int id = programStackPopInteger(program);
+    sfallFileSystemWriteByte(id, static_cast<uint8_t>(data));
+}
+
+static void op_fs_write_short(Program* program)
+{
+    int data = programStackPopInteger(program);
+    int id = programStackPopInteger(program);
+    sfallFileSystemWriteShort(id, static_cast<int16_t>(data));
+}
+
+static void op_fs_write_int(Program* program)
+{
+    int data = programStackPopInteger(program);
+    int id = programStackPopInteger(program);
+    sfallFileSystemWriteInt(id, static_cast<int32_t>(data));
+}
+
+static void op_fs_write_float(Program* program)
+{
+    float data = programStackPopValue(program).asFloat();
+    int id = programStackPopInteger(program);
+    sfallFileSystemWriteFloat(id, data);
+}
+
+static void op_fs_write_string(Program* program)
+{
+    char* data = programStackPopString(program);
+    int id = programStackPopInteger(program);
+    sfallFileSystemWriteString(id, data);
+}
+
+static void op_fs_write_bstring(Program* program)
+{
+    char* data = programStackPopString(program);
+    int id = programStackPopInteger(program);
+    sfallFileSystemWriteBString(id, data);
+}
+
+static void op_fs_read_byte(Program* program)
+{
+    int id = programStackPopInteger(program);
+    programStackPushInteger(program, sfallFileSystemReadByte(id));
+}
+
+static void op_fs_read_short(Program* program)
+{
+    int id = programStackPopInteger(program);
+    programStackPushInteger(program, sfallFileSystemReadShort(id));
+}
+
+static void op_fs_read_int(Program* program)
+{
+    int id = programStackPopInteger(program);
+    programStackPushInteger(program, sfallFileSystemReadInt(id));
+}
+
+static void op_fs_read_float(Program* program)
+{
+    int id = programStackPopInteger(program);
+    programStackPushFloat(program, sfallFileSystemReadFloat(id));
+}
+
+static void op_set_dm_model(Program* program)
+{
+    const char* model = programStackPopString(program);
+    artSetDefaultModel(GENDER_MALE, model);
+}
+
+static void op_set_df_model(Program* program)
+{
+    const char* model = programStackPopString(program);
+    artSetDefaultModel(GENDER_FEMALE, model);
+}
+
+static void op_hero_select_win(Program* program)
+{
+    // Hero appearance modal UI requires EnableHeroAppearanceMod and AppHeroWin.frm.
+    (void)programStackPopInteger(program);
+}
+
 static void op_set_hero_style(Program* program)
 {
     int style = programStackPopInteger(program);
-    programPrintError("set_hero_style: not implemented!");
+    sfall_gl_vars_store("HAp_Styl", style);
 }
 
 static void op_set_hero_race(Program* program)
 {
     int race = programStackPopInteger(program);
-    programPrintError("set_hero_race: not implemented!");
+    sfall_gl_vars_store("HAp_Race", race);
+    sfall_gl_vars_store("HAp_Styl", 0);
 }
 
 // Note: opcodes should pop arguments off the stack in reverse order
@@ -2473,6 +2859,7 @@ void sfallOpcodesInit()
     interpreterRegisterOpcode(0x8164, op_game_loaded);
 
     // 0x8165 - bool graphics_funcs_available()
+    interpreterRegisterOpcode(0x8165, op_graphics_funcs_available);
     // 0x8166 - int  load_shader(string path)
     // 0x8167 - void free_shader(int ID)
     // 0x8168 - void activate_shader(int ID)
@@ -2483,6 +2870,7 @@ void sfallOpcodesInit()
     // 0x81ad - int get_shader_version()
     // 0x81ae - void set_shader_mode(int mode)
     // 0x81b0 - void force_graphics_refresh(bool enabled)
+    interpreterRegisterOpcode(0x81B0, op_force_graphics_refresh);
     // 0x81b1 - int get_shader_texture(int ID, int texture)
     // 0x81b2 - void set_shader_texture(int ID, string param, int texID)
 
@@ -2491,6 +2879,7 @@ void sfallOpcodesInit()
     // 0x819b - void set_global_script_type(int type)
     interpreterRegisterOpcode(0x819B, op_set_global_script_type);
     // 0x819c - int available_global_script_types()
+    interpreterRegisterOpcode(0x819C, op_available_global_script_types);
 
     // 0x8170 - bool in_world_map()
     interpreterRegisterOpcode(0x8170, op_in_world_map);
@@ -2510,7 +2899,9 @@ void sfallOpcodesInit()
     interpreterRegisterOpcode(0x8174, op_get_world_map_y_pos);
 
     // 0x8175 - void set_dm_model(string name)
+    interpreterRegisterOpcode(0x8175, op_set_dm_model);
     // 0x8176 - void set_df_model(string name)
+    interpreterRegisterOpcode(0x8176, op_set_df_model);
     // 0x8177 - void set_movie_path(string filename, int movieid)
     interpreterRegisterOpcode(0x8177, op_set_movie_path);
 
@@ -2559,13 +2950,16 @@ void sfallOpcodesInit()
     interpreterRegisterOpcode(0x818B, op_set_pipboy_available);
 
     // 0x818c - int get_kill_counter(int critterType)
+    interpreterRegisterOpcode(0x818C, op_get_kill_counter);
     // 0x818d - void mod_kill_counter(int critterType, int amount)
+    interpreterRegisterOpcode(0x818D, op_mod_kill_counter);
 
     // 0x818e - int get_perk_owed()
     interpreterRegisterOpcode(0x818E, op_get_perk_owed);
     // 0x818f - void set_perk_owed(int value)
     interpreterRegisterOpcode(0x818F, op_set_perk_owed);
     // 0x8190 - int get_perk_available(Perk perk)
+    interpreterRegisterOpcode(0x8190, op_get_perk_available);
 
     // 0x8191 - int get_critter_current_ap(object critter)
     interpreterRegisterOpcode(0x8191, op_get_critter_current_ap);
@@ -2578,11 +2972,17 @@ void sfallOpcodesInit()
     interpreterRegisterOpcode(0x8194, op_toggle_active_hand);
 
     // 0x8195 - void set_weapon_knockback(object weapon, int type, int/float value)
+    interpreterRegisterOpcode(0x8195, op_set_weapon_knockback);
     // 0x8196 - void set_target_knockback(object critter, int type, int/float value)
+    interpreterRegisterOpcode(0x8196, op_set_target_knockback);
     // 0x8197 - void set_attacker_knockback(object critter, int type, int/float value)
+    interpreterRegisterOpcode(0x8197, op_set_attacker_knockback);
     // 0x8198 - void remove_weapon_knockback(object weapon)
+    interpreterRegisterOpcode(0x8198, op_remove_weapon_knockback);
     // 0x8199 - void remove_target_knockback(object critter)
+    interpreterRegisterOpcode(0x8199, op_remove_target_knockback);
     // 0x819a - void remove_attacker_knockback(object critter)
+    interpreterRegisterOpcode(0x819A, op_remove_attacker_knockback);
 
     // 0x819d - void  set_sfall_global(string/int varname, int/float value)
     interpreterRegisterOpcode(0x819D, op_set_sfall_global);
@@ -2620,13 +3020,18 @@ void sfallOpcodesInit()
     // 0x81a0 - void set_pickpocket_max(int percentage)
     interpreterRegisterOpcode(0x81A0, op_set_pickpocket_max);
     // 0x81a1 - void set_hit_chance_max(int percentage)
+    interpreterRegisterOpcode(0x81A1, op_set_hit_chance_max);
     // 0x81a2 - void set_skill_max(int value)
     interpreterRegisterOpcode(0x81A2, op_set_skill_max);
     // 0x81aa - void set_xp_mod(int percentage)
+    interpreterRegisterOpcode(0x81AA, op_set_xp_mod);
     // 0x81ab - void set_perk_level_mod(int levels)
+    interpreterRegisterOpcode(0x81AB, op_set_perk_level_mod);
 
     // 0x81c5 - void set_critter_hit_chance_mod(object, int max, int mod)
+    interpreterRegisterOpcode(0x81C5, op_set_critter_hit_chance_mod);
     // 0x81c6 - void set_base_hit_chance_mod(int max, int mod)
+    interpreterRegisterOpcode(0x81C6, op_set_base_hit_chance_mod);
     // 0x81c7 - void set_critter_skill_mod(object, int max)
     interpreterRegisterOpcode(0x81C7, op_set_critter_skill_mod);
     // 0x81c8 - void set_base_skill_mod(int max)
@@ -2648,9 +3053,13 @@ void sfallOpcodesInit()
     interpreterRegisterOpcode(0x8241, op_get_npc_level);
 
     // 0x81a6 - int get_viewport_x()
+    interpreterRegisterOpcode(0x81A6, op_get_viewport_x);
     // 0x81a7 - int get_viewport_y()
+    interpreterRegisterOpcode(0x81A7, op_get_viewport_y);
     // 0x81a8 - void set_viewport_x(int view_x)
+    interpreterRegisterOpcode(0x81A8, op_set_viewport_x);
     // 0x81a9 - void set_viewport_y(int view_y)
+    interpreterRegisterOpcode(0x81A9, op_set_viewport_y);
 
     // 0x81ac - int   get_ini_setting(string setting)
     interpreterRegisterOpcode(0x81AC, op_get_ini_setting);
@@ -2673,20 +3082,30 @@ void sfallOpcodesInit()
     // 0x81bd - void set_selectable_perk(string name, int active, int image, string desc)
     interpreterRegisterOpcode(0x81BD, op_set_selectable_perk);
     // 0x81be - void set_perkbox_title(string title)
+    interpreterRegisterOpcode(0x81BE, op_set_perkbox_title);
     // 0x81bf - void hide_real_perks()
+    interpreterRegisterOpcode(0x81BF, op_hide_real_perks);
     // 0x81c0 - void show_real_perks()
+    interpreterRegisterOpcode(0x81C0, op_show_real_perks);
     // 0x81c1 - int has_fake_perk(string name/int extraPerkID)
     interpreterRegisterOpcode(0x81C1, op_has_fake_perk);
     // 0x81c2 - int has_fake_trait(string name)
+    interpreterRegisterOpcode(0x81C2, op_has_fake_trait);
     // 0x81c3 - void perk_add_mode(int type)
     interpreterRegisterOpcode(0x81C3, op_perk_add_mode);
     // 0x81c4 - void clear_selectable_perks()
+    interpreterRegisterOpcode(0x81C4, op_clear_selectable_perks);
     // 0x8225 - void remove_trait(Trait trait)
+    interpreterRegisterOpcode(0x8225, op_remove_trait);
 
     // 0x81cb - void set_pyromaniac_mod(int bonus)
+    interpreterRegisterOpcode(0x81CB, op_set_pyromaniac_mod);
     // 0x81cc - void apply_heaveho_fix()
+    interpreterRegisterOpcode(0x81CC, op_apply_heaveho_fix);
     // 0x81cd - void set_swiftlearner_mod(int bonus)
+    interpreterRegisterOpcode(0x81CD, op_set_swiftlearner_mod);
     // 0x81ce - void set_hp_per_level_mod(int mod)
+    interpreterRegisterOpcode(0x81CE, op_set_hp_per_level_mod);
 
     // 0x81dc - void show_iface_tag(int tag)
     interpreterRegisterOpcode(0x81DC, op_show_iface_tag);
@@ -2719,7 +3138,8 @@ void sfallOpcodesInit()
     // 0x81e5 - void  set_sfall_return(any value)
     interpreterRegisterOpcode(0x81e5, op_set_sfall_return);
 
-    // 0x81ea - int   init_hook()  -> OBSOLETE, do not implement
+    // 0x81ea - int   init_hook()
+    interpreterRegisterOpcode(0x81EA, op_init_hook);
 
     // 0x81e6 - void set_unspent_ap_bonus(int multiplier)
     interpreterRegisterOpcode(0x81E6, op_set_unspent_ap_bonus);
@@ -2756,6 +3176,7 @@ void sfallOpcodesInit()
     interpreterRegisterOpcode(0x827F, op_div);
 
     // 0x81f2 - void set_palette(string path)
+    interpreterRegisterOpcode(0x81F2, op_set_palette);
 
     // 0x81f3 - void remove_script(object)
     interpreterRegisterOpcode(0x81F3, op_remove_script);
@@ -2773,21 +3194,35 @@ void sfallOpcodesInit()
     // 0x81f9 - int   fs_find(string path)
     interpreterRegisterOpcode(0x81f9, op_fs_find);
     // 0x81fa - void  fs_write_byte(int id, int data)
+    interpreterRegisterOpcode(0x81fa, op_fs_write_byte);
     // 0x81fb - void  fs_write_short(int id, int data)
+    interpreterRegisterOpcode(0x81fb, op_fs_write_short);
     // 0x81fc - void  fs_write_int(int id, int data)
+    interpreterRegisterOpcode(0x81fc, op_fs_write_int);
     // 0x81fd - void  fs_write_float(int id, int data)
+    interpreterRegisterOpcode(0x81fd, op_fs_write_float);
     // 0x81fe - void  fs_write_string(int id, string data)
+    interpreterRegisterOpcode(0x81fe, op_fs_write_string);
     // 0x8208 - void  fs_write_bstring(int id, string data)
+    interpreterRegisterOpcode(0x8208, op_fs_write_bstring);
     // 0x8209 - int   fs_read_byte(int id)
+    interpreterRegisterOpcode(0x8209, op_fs_read_byte);
     // 0x820a - int   fs_read_short(int id)
+    interpreterRegisterOpcode(0x820a, op_fs_read_short);
     // 0x820b - int   fs_read_int(int id)
+    interpreterRegisterOpcode(0x820b, op_fs_read_int);
     // 0x820c - float fs_read_float(int id)
+    interpreterRegisterOpcode(0x820c, op_fs_read_float);
     // 0x81ff - void  fs_delete(int id)
     interpreterRegisterOpcode(0x81ff, op_fs_delete);
     // 0x8200 - int   fs_size(int id)
+    interpreterRegisterOpcode(0x8200, op_fs_size);
     // 0x8201 - int   fs_pos(int id)
+    interpreterRegisterOpcode(0x8201, op_fs_pos);
     // 0x8202 - void  fs_seek(int id, int pos)
+    interpreterRegisterOpcode(0x8202, op_fs_seek);
     // 0x8203 - void  fs_resize(int id, int size)
+    interpreterRegisterOpcode(0x8203, op_fs_resize);
 
     // 0x8204 - int  get_proto_data(int pid, int offset)
     interpreterRegisterOpcode(0x8204, op_get_proto_data);
@@ -2816,6 +3251,7 @@ void sfallOpcodesInit()
     interpreterRegisterOpcode(0x8212, op_get_version_patch);
 
     // 0x8213 - void hero_select_win(int)
+    interpreterRegisterOpcode(0x8213, op_hero_select_win);
     // 0x8214 - void set_hero_race(int style)
     interpreterRegisterOpcode(0x8214, op_set_hero_race);
     // 0x8215 - void set_hero_style(int style)
@@ -2890,9 +3326,12 @@ void sfallOpcodesInit()
     // 0x8240 - void mark_movie_played(int id)
     interpreterRegisterOpcode(0x8240, op_mark_movie_played);
 
-    // 0x8248 - object get_last_target(object critter)
-    // 0x8249 - object get_last_attacker(object critter)
+    // 0x8248 - object get_last_attacker(object critter)
+    interpreterRegisterOpcode(0x8248, op_get_last_attacker);
+    // 0x8249 - object get_last_target(object critter)
+    interpreterRegisterOpcode(0x8249, op_get_last_target);
     // 0x824a - void block_combat(int enable)
+    interpreterRegisterOpcode(0x824A, op_block_combat);
 
     // 0x824b - int tile_under_cursor()
     interpreterRegisterOpcode(0x824B, op_tile_under_cursor);
@@ -2965,7 +3404,7 @@ void sfallOpcodesInit()
     interpreterRegisterOpcode(0x8281, op_sfall_func8);
 
     // 0x827d - void register_hook_proc_spec(int hook, procedure proc)
-    interpreterRegisterOpcode(0x827d, op_register_hook_proc);
+    interpreterRegisterOpcode(0x827d, op_register_hook_proc_spec);
     // 0x827e - void reg_anim_callback(procedure proc)
     interpreterRegisterOpcode(0x827e, op_reg_anim_callback);
 }

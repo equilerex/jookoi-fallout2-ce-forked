@@ -2266,7 +2266,7 @@ static void _exit_inventory(bool shouldEnableIso)
         attackInit(&attack, dropExplosiveOwner, nullptr, HIT_MODE_PUNCH, HIT_LOCATION_TORSO);
         attack.attackerFlags = DAM_HIT;
         attack.tile = dropExplosiveOwner->tile;
-        _compute_explosion_on_extras(&attack, 0, 0, 1);
+        _compute_explosion_on_extras(&attack, 0, 0, 1, 1);
 
         Object* watcher = nullptr;
         for (int index = 0; index < attack.extrasLength; index++) {
@@ -4052,7 +4052,7 @@ int inventoryEquipFunc(Object* critter, Object* item, Hand handIndex, bool anima
         // (from `wield_obj_critter`, a party member's equipping) shared one
         // weapon's ammo.
         ObjectFlags handFlags = item->flags & OBJECT_IN_ANY_HAND;
-        bool removed = itemRemoveWithReason(critter, item, 1, RemoveInventoryObjectHookReason::WieldStack, nullptr) == 0;
+        bool removed = itemRemoveQuietly(critter, item, 1) == 0;
 
         Object* stackInHand = handIndex == HAND_RIGHT ? critterGetItem2(critter) : critterGetItem1(critter);
         if (stackInHand != nullptr) {
@@ -5502,7 +5502,7 @@ static std::pair<int, int> barterComputeTablesWeight(Object* dude, Object* npc)
     const int caps = itemGetTotalCaps(gBartererTableObj);
     const int offerValue = objectGetCost(gPlayerTableObj);
 
-    BarterPriceContext ctx { dude, npc, gBartererTableObj, gPlayerTableObj, 0, offerValue, rawValue, caps, false, true };
+    BarterPriceContext ctx { dude, npc, gBartererTableObj, gPlayerTableObj, 0, 0, rawValue, caps, false, true };
 
     // Hook is invoked but return values are not used. This matches sfall behavior.
     scriptHooks_BarterPrice(&ctx);

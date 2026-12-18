@@ -1,8 +1,10 @@
 # Contributing
 
+Before changing script or game behaviour, read [`docs/BEHAVIOUR_DECISIONS.md`](docs/BEHAVIOUR_DECISIONS.md).
+
 This file is currently a shell to be filled in over time. For now, it only captures project-specific maintenance notes that are easy to miss.
 
-For current sfall compatibility status and the remaining work needed to close gaps, see [SFALL_COMPATIBILITY.md](SFALL_COMPATIBILITY.md).
+For current sfall compatibility status and the remaining work needed to close gaps, see [docs/SFALL_COMPATIBILITY.md](docs/SFALL_COMPATIBILITY.md).
 
 ## Building
 
@@ -10,6 +12,7 @@ The project uses CMake, so building mostly comes down to picking the right prese
 
 ## Commandline arguments
 
+- `--test-agent=<port>` - drive the game from a script and read telemetry (Windows only, see [docs/PROTOCOL.md](docs/PROTOCOL.md))
 - `--scan-unimplemented` - do an analysis of opcodes and hooks used by loaded mods
 - `--dev-load-game=1` - load the given save game automatically (useful for LLM automation)
 - `--dev-endgame` - after a new or loaded game starts, trigger the normal `endgame_slideshow` request
@@ -74,6 +77,17 @@ Both CI's format check and automatic formatting use the same Docker helper:
 Install and start Docker before running the helper (Docker Desktop on Windows,
 using Git Bash). It runs `silkeh/clang:18`, so no local LLVM installation is needed.
 The `skip-formatting` PR label keeps the CI check advisory.
+
+## Tests and local CI
+
+`tools/ci-local/run.sh` runs what the GitHub workflows run, including the unit tests in `tests/` (the `Unit tests` job in `ci-build.yml`). The tests need no game data. In-game checks of the fork features live in the separate `jookoi-fallout2-testrunner` repo, see `docs/SFALL_PARITY_TEST_RESULTS.md`. It needs Docker, and Visual Studio 2022 for the Windows targets.
+
+```console
+tools/ci-local/run.sh                  # everything
+tools/ci-local/run.sh format unit      # quick check
+```
+
+Logs go to `out/ci-local/`. macOS and iOS can only be checked by CI. The Windows x86 target uses the default 32-bit toolset, CI uses `v141_xp`.
 
 ## `.dat` CLI Tool
 

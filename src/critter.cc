@@ -1,5 +1,6 @@
 #include "critter.h"
 
+#include <algorithm>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -304,18 +305,29 @@ int critterGetPoison(Object* critter)
 
 // Adjust critter's current poison by specified amount.
 //
-// For unknown reason this function only works on dude.
+// The dude also gets the poison timer and messages. For other critters only the
+// level changes, as sfall does.
 //
 // The [amount] can either be positive (adds poison) or negative (removes
 // poison).
 //
 // 0x42D210 critter_adjust_poison
-int critterAdjustPoison(Object* critter, int amount)
+int critterAdjustPoison(Object* critter, int amount, int* hitPointsDamage)
 {
     MessageListItem messageListItem;
 
-    if (critter != gDude) {
+    if (critter == nullptr || ProtoId(critter).objectType() != OBJ_TYPE_CRITTER) {
         return -1;
+    }
+
+    amount = scriptHooks_AdjustPoison(critter, amount, hitPointsDamage);
+
+    if (critter != gDude) {
+        if (amount > 0) {
+            amount -= amount * critterGetStat(critter, STAT_POISON_RESISTANCE) / 100;
+        }
+        critter->data.critter.poison = std::max(0, critter->data.critter.poison + amount);
+        return 0;
     }
 
     if (amount > 0) {
@@ -367,8 +379,9 @@ int poisonEventProcess(Object* obj, void* data)
         return 0;
     }
 
-    critterAdjustPoison(obj, -2);
-    critterAdjustHitPoints(obj, -1);
+    int hitPointsDamage = -1;
+    critterAdjustPoison(obj, -2, &hitPointsDamage);
+    critterAdjustHitPoints(obj, hitPointsDamage);
 
     interfaceRenderHitPoints(false);
 
@@ -691,6 +704,16 @@ int killsIncByType(KillType killType)
 {
     if (killTypeIsValid(killType)) {
         gKillsByType[killType]++;
+        return 0;
+    }
+
+    return -1;
+}
+
+int killsModByType(KillType killType, int amount)
+{
+    if (killTypeIsValid(killType)) {
+        gKillsByType[killType] += amount;
         return 0;
     }
 
@@ -1294,6 +1317,8 @@ int sneakEventProcess(Object* obj, void* data)
         time = 600;
         _sneak_working = true;
     }
+
+    scriptHooks_Sneak(&_sneak_working, &time, gDude);
 
     queueAddEvent(time, gDude, nullptr, EVENT_TYPE_SNEAK);
 
