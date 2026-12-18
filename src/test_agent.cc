@@ -59,10 +59,10 @@
 #include "settings.h"
 #include "skill.h"
 #include "stat.h"
-#include "win32.h"
 #include "svga.h"
 #include "tile.h"
 #include "trait.h"
+#include "win32.h"
 #include "worldmap.h"
 
 namespace fallout {

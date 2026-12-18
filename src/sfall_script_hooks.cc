@@ -198,9 +198,9 @@ struct PerceptionTelemetryKey {
 struct PerceptionTelemetryKeyHash {
     size_t operator()(const PerceptionTelemetryKey& key) const
     {
-        size_t h1 = std::hash<const void*>{}(key.watcher);
-        size_t h2 = std::hash<const void*>{}(key.target);
-        size_t h3 = std::hash<int>{}(key.type);
+        size_t h1 = std::hash<const void*> {}(key.watcher);
+        size_t h2 = std::hash<const void*> {}(key.target);
+        size_t h3 = std::hash<int> {}(key.type);
         return h1 ^ (h2 << 1) ^ (h3 << 2);
     }
 };
