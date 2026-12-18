@@ -3553,7 +3553,7 @@ static unsigned int animationComputeTicksPerFrame(Object* object, const FrmId& f
     }
 
     if (isInCombat()) {
-        if (frmId.animationType() == ANIM_WALK) {
+        if (frmId.animationType() == ANIM_WALK || settings.ui.anim_speed > 1.0) {
             if (object != gDude || settings.preferences.player_speedup) {
                 fps += settings.preferences.combat_speed;
             }

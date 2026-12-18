@@ -15,6 +15,7 @@
 #include "memory.h"
 #include "mouse.h"
 #include "movie.h"
+#include "settings.h"
 #include "sfall_kb_helpers.h"
 #include "sfall_script_hooks.h"
 #include "svga.h"
@@ -1031,7 +1032,7 @@ void _GNW95_process_message()
 
         // A test run ignores the real mouse and focus changes. Keys are
         // filtered below, scripts must still be able to send their own.
-        if (testAgentIsActive()
+        if (testAgentControlsInput()
             && ((e.type >= SDL_MOUSEMOTION && e.type <= SDL_MOUSEWHEEL)
                 || (e.type >= SDL_FINGERDOWN && e.type <= SDL_FINGERMOTION)
                 || (e.type == SDL_WINDOWEVENT
@@ -1063,7 +1064,7 @@ void _GNW95_process_message()
             keyboardData.key = e.key.keysym.scancode;
             keyboardData.down = (e.key.state & SDL_PRESSED) != 0;
             bool syntheticSfallKey = sfall_kb_consume_synthetic_key_event(keyboardData.key, keyboardData.down);
-            if (testAgentIsActive() && !syntheticSfallKey) {
+            if (testAgentControlsInput() && !syntheticSfallKey) {
                 break;
             }
             if (!keyboardIsDisabled()) {
@@ -1101,6 +1102,9 @@ void _GNW95_process_message()
                 audioEngineResume();
                 break;
             case SDL_WINDOWEVENT_FOCUS_LOST:
+                if (settings.screen.run_in_background) {
+                    break;
+                }
                 gProgramIsActive = false;
                 mouseDeviceInitMode();
                 audioEnginePause();
