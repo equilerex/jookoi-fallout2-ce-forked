@@ -502,6 +502,27 @@ static bool characterSelectorWindowInit()
     return true;
 }
 
+bool characterSelectorLoadPremade(int index)
+{
+    if (gPremadeCharacterCount <= 0) {
+        return false;
+    }
+
+    int clamped = std::clamp(index, 0, gPremadeCharacterCount - 1);
+    gCurrentPremadeCharacter = static_cast<PremadeCharacter>(clamped);
+
+    char path[COMPAT_MAX_PATH];
+    snprintf(path, sizeof(path), "%s.gcd", gCustomPremadeCharacterDescriptions[gCurrentPremadeCharacter].fileName);
+    premadeCharactersLocalizePath(path);
+
+    if (_proto_dude_init(path) == -1) {
+        debugPrint("\n ** Error in dude init! **\n");
+        return false;
+    }
+
+    return true;
+}
+
 // 0x4A7AD4 select_exit
 static void characterSelectorWindowFree()
 {

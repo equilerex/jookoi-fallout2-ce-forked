@@ -80,6 +80,7 @@ static bool _main_show_death_scene = false;
 static bool _main_death_voiceover_done;
 
 static int commandLineDevLoadGameSlot = -1;
+static int commandLineDevNewGame = -1;
 static bool commandLineDevEndgame = false;
 static bool commandLineDevEndgameMovie = false;
 
@@ -116,17 +117,24 @@ int falloutMain(int argc, char** argv)
         bool done = false;
         while (!done) {
             keyboardReset();
-            if (!backgoundSoundIsPlaying()) {
-                _gsound_background_play_level_music(gameSoundGetMusicOverride("main_menu_music", "07desert"), GameSoundReadLimitMode::LimitBefore);
+            int devLoadGameSlot = commandLineDevLoadGameSlot;
+            int devNewGame = commandLineDevNewGame;
+            bool skipMainMenuUi = devLoadGameSlot == -1 && devNewGame != -1;
+            if (!skipMainMenuUi) {
+                if (!backgoundSoundIsPlaying()) {
+                    _gsound_background_play_level_music(gameSoundGetMusicOverride("main_menu_music", "07desert"), GameSoundReadLimitMode::LimitBefore);
+                }
+                mainMenuWindowUnhide(true);
             }
-            mainMenuWindowUnhide(true);
 
             mouseShowCursor();
-            int devLoadGameSlot = commandLineDevLoadGameSlot;
             MainMenuOption mainMenuRc;
             if (devLoadGameSlot != -1) {
                 commandLineDevLoadGameSlot = -1;
                 mainMenuRc = MainMenuOption::LoadGame;
+            } else if (devNewGame != -1) {
+                commandLineDevNewGame = -1;
+                mainMenuRc = MainMenuOption::NewGame;
             } else {
                 testAgentSetMainMenu(true);
                 mainMenuRc = mainMenuWindowHandleEvents();
@@ -141,11 +149,22 @@ int falloutMain(int argc, char** argv)
                 gameMoviePlay(MOVIE_CREDITS, GameMovieFlags::None);
                 break;
             case MainMenuOption::NewGame: {
-                mainMenuBeginSubscreen();
-                if (characterSelectorOpen() == 2) {
-                    mainMenuFinishSubscreen();
+                if (!skipMainMenuUi) {
+                    mainMenuBeginSubscreen();
+                }
+                bool started = devNewGame != -1
+                    ? characterSelectorLoadPremade(devNewGame)
+                    : (characterSelectorOpen() == 2);
+                if (started) {
+                    if (skipMainMenuUi) {
+                        mainMenuWindowFree();
+                    } else {
+                        mainMenuFinishSubscreen();
+                    }
 
-                    gameMoviePlay(MOVIE_ELDER, GameMovieFlags::StopMusic);
+                    if (settings.ui.skip_opening_movies < 2) {
+                        gameMoviePlay(MOVIE_ELDER, GameMovieFlags::StopMusic);
+                    }
                     randomSeedPrerandom(-1);
 
                     // SFALL: Call "before start" event
@@ -170,7 +189,7 @@ int falloutMain(int argc, char** argv)
                     mainRunGameLoopAndCleanup();
                     testAgentSetInGame(false);
                     mainMenuWindowInit();
-                } else {
+                } else if (!skipMainMenuUi) {
                     mainMenuCancelSubscreen();
                 }
                 break;
@@ -266,6 +285,8 @@ static void mainParseCommandLineArguments(int argc, char** argv)
 {
     const char* devLoadGamePrefix = "--dev-load-game=";
     size_t devLoadGamePrefixLength = strlen(devLoadGamePrefix);
+    const char* devNewGamePrefix = "--dev-new-game=";
+    size_t devNewGamePrefixLength = strlen(devNewGamePrefix);
 
     for (int arg = 1; arg < argc; arg += 1) {
         if (strncmp(argv[arg], devLoadGamePrefix, devLoadGamePrefixLength) == 0) {
@@ -274,6 +295,16 @@ static void mainParseCommandLineArguments(int argc, char** argv)
                 commandLineDevLoadGameSlot = slot;
             } else {
                 debugPrint("MAIN: invalid --dev-load-game value '%s'\n", argv[arg] + devLoadGamePrefixLength);
+            }
+        } else if (strcmp(argv[arg], "--dev-new-game") == 0) {
+            commandLineDevNewGame = 0;
+        } else if (strncmp(argv[arg], devNewGamePrefix, devNewGamePrefixLength) == 0) {
+            char* end = nullptr;
+            long idx = strtol(argv[arg] + devNewGamePrefixLength, &end, 10);
+            if (end != argv[arg] + devNewGamePrefixLength && *end == '\0' && idx >= 0) {
+                commandLineDevNewGame = static_cast<int>(idx);
+            } else {
+                debugPrint("MAIN: invalid --dev-new-game value '%s'\n", argv[arg] + devNewGamePrefixLength);
             }
         } else if (strcmp(argv[arg], "--dev-endgame") == 0) {
             commandLineDevEndgame = true;

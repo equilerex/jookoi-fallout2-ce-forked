@@ -4,6 +4,7 @@
 namespace fallout {
 
 int characterSelectorOpen();
+bool characterSelectorLoadPremade(int index);
 
 void premadeCharactersInit();
 void premadeCharactersExit();
