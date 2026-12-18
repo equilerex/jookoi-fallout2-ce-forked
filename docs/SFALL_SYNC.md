@@ -29,7 +29,7 @@ Silent or fatal differences where scripts compile on both engines or abort immed
 | S1-01 | `init_hook` (`0x81ea`) | Fatal `Undefined opcode 81ea` (aborts legacy hook scripts) | 1 during the first run of an `hs_*.int` file, else 0. The fork loads those files, as sfall does | `implemented` | Fork / check upstream | pending | `3384d67e` |
 | S1-02 | Hook execution order & `register_hook_proc_spec` | `scriptHooksRegister` inserts at `begin()` + reverse loop = FIFO, `spec` identical to normal | Normal hooks LIFO, `hs_*.int`, then `register_hook_proc_spec` FIFO | `implemented` | Yes | pending | `3384d67e` |
 | S1-03 | `gl*.int` loading from `scripts.lst` | Skips any `gl*.int` listed in `scripts.lst` | Only skip listed names `<= 8` chars | `implemented` | Yes | pending | `3384d67e` |
-| S1-04 | Out-of-range map and local vars (`map_var`, `local_var`) | Returns `-1` | Returns `0`. `local_var` in a map script or a script with no local variables stays `-1`, as in the original game. See [BEHAVIOUR_DECISIONS.md](BEHAVIOUR_DECISIONS.md) | `implemented` | Yes | pending | `3384d67e`, `d125e973` |
+| S1-04 | Out-of-range map and local vars (`map_var`, `local_var`) | Returns `-1` | Map-wide out-of-range reads return `0`; map scripts and scripts without `local_vars` return `-1`. See [BEHAVIOUR_DECISIONS.md](BEHAVIOUR_DECISIONS.md) | `implemented` | Yes | pending | `3384d67e`, `d125e973`, `d164855d` |
 | S1-05 | `HOOK_KEYPRESS` return & `arg2` | Returning `0` swallows key, `arg2` always `0` | Ignore returns outside `1..263`, populate VK code where mappable | `implemented` | Yes | pending | `3384d67e`, `d125e973` |
 | S1-06 | `HOOK_REMOVEINVENOBJ` `arg3` (`RMOBJ_*`) | 10 call-site constant mismatches, extra `-2` call on stack wield | Spurious `-2` (`WieldStack`) call removed. The named values match sfall's `define_extra.h`, but CE never sends `RMOBJ_ITEM_DESTROY_HIDDEN`, `RMOBJ_USE_OBJ_INTERFACE`, `RMOBJ_INVEN_DROP_ALL_CAPS` or `RMOBJ_INVEN_DROP_ALL_ITEM`. Whether each call site picks the right value is not audited | `planned` | Yes | pending | `e4357228` |
 | S1-07 | `HOOK_BARTERPRICE` party `arg7` | Passes offer value in `arg7` for party trades | Pass `0` in `arg7` for party-member trades | `implemented` | Yes | pending | `3384d67e` |
@@ -37,7 +37,7 @@ Silent or fatal differences where scripts compile on both engines or abort immed
 | S1-09 | INI parsing & string length | Off-by-one write at 63/32 char bounds (`parse_ini_triplet`), 255-char `get_ini_string` | Fix buffer bounds, raise `get_ini_string` to 1023 chars | `implemented` | Yes | pending | `3384d67e` |
 | S1-10 | `set_global_script_repeat(-1)` | Stores `-1` (runs every eligible tick) | `-1` flips the script type between 0 and 1, repeat rate stays | `implemented` | Yes | pending | `3384d67e` |
 | S1-11 | `game_loaded()` in non-global scripts | Always returns `1` on every call | Match sfall per-script load tracking | `implemented` | Yes | pending | `3384d67e` |
-| S1-12 | Temporary array cleanup timing | Cleared during main script-processing turn | Align cleanup boundary with global-script pass | `planned` | Check | pending | - |
+| S1-12 | Temporary array cleanup timing | Cleared during the main script-processing turn | Also clear after the global-script pass | `implemented` | Check | pending | `95ee059e` |
 | S1-13 | `op_set_obj_visibility` during load/save | Logs error and skips visibility change (`FINDINGS.md` F009) | Verify exact sfall/vanilla behavior and align | `planned` | Check | pending | - |
 | S1-14 | `DisableArroyoEvents` / `DisableSpecialAreas` | Missing config switches | Both config switches implemented in `[Misc]`. `DisableSpecialAreas` switches off the area 45 and 46 handling | `implemented` | Yes | pending | `e4357228`, `9c5daadf`, `2fd36d0b` |
 
@@ -50,25 +50,25 @@ Used by Mutants Rising, Mega-Mod, Restoration Project, Unofficial Patch, or Sono
 | ID | Area | Scope | Status | Test | Commit |
 |---|---|---|---|---|---|
 | S2-01 | Virtual File System (`fs_*`) | `fs_create`, `fs_read_*`, `fs_write_*`, `fs_size`, `fs_pos`, `fs_seek`, `fs_resize` + `db.cc` temp-file backing + `sfall_ext.cc` save/load | `implemented` | pending | `d7ac54a4`, `d125e973`, `decb286d` |
-| S2-02 | sfall config migration and mod load order | ddraw.ini migration already exists in `game_config_migration.cc`; `sfall-mods.ini` loading/order is missing | Preserve existing ddraw.ini migration; implement `sfall-mods.ini` parsing and load order | `planned` | pending | - |
+| S2-02 | sfall config migration and mod load order | `ddraw.ini` migration exists; `sfall-mods.ini` is a mod-script INI, not an engine load-order file | Supports `ddraw.ini` `[ExtraPatches]` `PatchFile0..99`; `sfall-mods.ini` is read by script INI APIs | `implemented` | pending | `c6565ac9`, `26b4febd` |
 | S2-03 | Kill counters (Mega-Mod blocker) | `get_kill_counter` (`0x818c`), `mod_kill_counter` | `implemented` | pending | `f63aa9e5` |
 | S2-04 | Selectable perk reset (Mega-Mod blocker) | `clear_selectable_perks` (`0x81c4`) | `implemented` | pending | `f63aa9e5` |
 | S2-05 | Mega-Mod hook registration errors | Made `scriptHooksRegister` idempotent for re-registration (one entry per script, nothing changes, as sfall) and unregistered `proc == 0` unregisters (fixes spurious `HOOK_USEOBJ`/`HOOK_INVENTORYMOVE` errors) | `implemented` | pending | `ac81d311`, `d125e973` |
 | S2-06 | Built-in interface tags 1 & 2 | Support `show_iface_tag` / `hide_iface_tag` for Poisoned (`1`) and Radiated (`2`) | `implemented` | pending | `f63aa9e5` |
-| S2-07 | Perks & traits completeness | Fake-trait/perk APIs, perkbox UI, `remove_trait`, and `add_trait` implemented. Remaining: `perk_add_mode` modes other than 2, NPC fake perk/trait metarules, `Perks.ini` IDs 119..255. Invalid `add_trait` IDs were tested; valid-ID behavior remains unproven. | Continue implementing and verify the remaining sfall behavior | `planned` | partial | `84cb7364`, `d125e973`, `9c5daadf` |
+| S2-07 | Perks & traits completeness | Fake traits/perks, perkbox UI, `remove_trait`, `add_trait`, NPC metarules, `perk_add_mode` modes 1/2/4, and `Perks.ini` IDs 119..255 are implemented. Valid `add_trait` behavior remains unproven. | Keep the valid-ID behavior marked unproven until tested | `implemented` | partial | `84cb7364`, `95ee059e`, `26b4febd`, `9c5daadf` |
 
 
 ## Tier 3: Gameplay APIs and hooks (Phase 5)
 
 Implemented in priority order as mods or tests exercise them.
 
-| Group | Missing / Empty Items | Status |
+| Group | Coverage / remaining work | Status |
 |---|---|---|
-| Combat & balance | `get_last_attacker`, `get_last_target`, XP/Swift Learner modifiers, `block_combat`, hit-chance modifiers, `set_pyromaniac_mod`, `apply_heaveho_fix`, `set_hp_per_level_mod` implemented/registered. Remaining: `set/remove_{weapon,target,attacker}_knockback`, `set_spray_settings` (`roll_dice` and `skill_contest` are unimplemented in the original game too) | `planned` |
-| World, locks & objects | `exec_map_update_scripts`, `get_current_inven_size`, `available_global_script_types`, lock APIs, map-enter position APIs, `set_worldmap_heal_time`, `set_unjam_locks_time`, `set_quest_failure_value`, and `set_hp_per_level_mod` implemented and wired (`0694c161`, `09176eff`, `2fd36d0b`); temporary modifier state resets at game/stat reset. `set_dude_obj` switches control and preserves `real_dude_obj`, but inventory, sneak, and combat state do not follow yet. Remaining: complete `set_dude_obj`, `item_make_explosive`, `set_drugs_data` | `in-progress` |
-| UI & overlays | Interface visibility APIs, graphics availability/refresh, viewport, and palette APIs implemented. Remaining: `interface_print`, `interface_overlay` (`overlay_*`) | `planned` |
-| Hero Appearance | `set_dm_model`, `set_df_model`, `hero_select_win`, `set_hero_race`, `set_hero_style` | `planned` |
-| Hooks (all priority levels) | The four `HEX*BLOCKING` hooks are missing. `HOOK_ROLLCHECK` skill events 3 to 7 are not proven. | `in-progress` |
+| Combat & balance | Combat modifiers, attacker/target state, knockback controls, spray settings, and drug settings are implemented. `roll_dice` and `skill_contest` are also absent from the original game. | `implemented` |
+| World, locks & objects | Map, lock, inventory, and quest APIs are implemented. `set_dude_obj` remains partial: per-NPC weapon mode caching and addiction-gvar swapping are missing. | `in-progress` |
+| UI & overlays | Interface visibility, graphics, viewport, palette, `interface_print`, and `interface_overlay` are implemented. | `implemented` |
+| Hero Appearance | `set_dm_model` and `set_df_model` work. `set_hero_race` / `set_hero_style` store globals; the modal UI and appearance data hot-swap are missing. | `in-progress` |
+| Hooks | The four `HEX*BLOCKING` hooks and `hs_hex*.int` loading are implemented. `HOOK_ROLLCHECK` skill events 3 to 7 are not proven. | `in-progress` |
 
 ---
 

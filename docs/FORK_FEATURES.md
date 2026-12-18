@@ -21,7 +21,7 @@ Every new feature added to this fork must add or update an entry here with:
 
 ---
 
-## Implemented Features (`test-agent` branch)
+## Implemented Features
 
 ### 1. Test Agent Core & JSON-Lines IPC
 - **Category:** CLI / IPC (`test-agent`)
@@ -70,20 +70,7 @@ Every new feature added to this fork must add or update an entry here with:
 
 ---
 
-## Planned Features (Phase 2+)
-
-Tracked for implementation after Phase 1 (Tier 1 sfall parity):
-
-- **Deep State API (`read_state` / `write_state`):** direct JSON read/write for `GVAR`, `MVAR`, `LVAR`, critter stats/skills/perks/traits/inventory, party roster, Pip-Boy quests, and active timers.
-- **Custom Character Builder:** direct test-mode setup of SPECIAL, traits, and tag skills without UI clicking.
-- **Dialog & Transition Fast-Path:** test-mode toggle to skip dialog fades, talking-head animations, and screen transitions.
-- **Script Branch Trace (`opIf`):** stream `(script, pc_offset, direction)` aligned with `scanner.js` offsets for guided crawl coverage.
-- **UTF-8 Telemetry:** preserve non-ASCII bytes in `monitor`, `dialog`, and `float` feeds.
-- **Optional Determinism Mode:** seeded RNG (`randomSeedPrerandom` + array shuffle) and optional virtual clock for replayable parity checks.
-
----
-
-## Phase 2: Direct State Inspection, Character Setup & RNG Seeding
+## Direct state inspection and setup (protocol v2)
 
 - **Name & category:** `test-agent` protocol v2 commands (`hello`, `get_gvar`/`set_gvar`, `get_mvar`/`set_mvar`, `get_stat`/`set_stat`, `get_skill`, `get_perk`, `get_traits`/`set_traits`, `seed_rng`)
 - **Portability tag:** `dev-only` (completely inert unless `--test-agent=<port>` is passed)
@@ -94,7 +81,7 @@ Tracked for implementation after Phase 1 (Tier 1 sfall parity):
 
 ---
 
-## Phase 3+: Protocol v3 State Snapshots, Action Discovery, `opIf` Branch Trace & UTF-8 Telemetry
+## State snapshots, actions, branch trace, and UTF-8 (protocol v3)
 
 - **Name & category:** `test-agent` protocol v3 (`read_state`, `state_delta`, `trace_branch` + `opIf` branch edges, `list_actions`, `path_query`, `perform_action`, UTF-8 string telemetry, `sid`/`instance` on `event:script`)
 - **Portability tag:** `dev-only` (inert unless `--test-agent=<port>` is passed; `opIf` branch hook is a single boolean check when tracing is disabled)

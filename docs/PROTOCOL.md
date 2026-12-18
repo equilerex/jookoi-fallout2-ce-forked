@@ -2,7 +2,16 @@
 
 Authoritative specification for the JSON-lines protocol implemented in `src/test_agent.cc` and consumed by `jookoi-fallout2-testrunner`.
 
-## Transport & Lifecycle
+## Contents
+
+- [Transport and lifecycle](#transport-and-lifecycle)
+- [Commands from the driver](#commands-from-the-driver)
+- [Messages from the engine](#messages-from-the-engine)
+- [Screen names](#screen-names)
+- [Direct state commands](#direct-state-commands)
+- [Protocol v3 commands](#protocol-v3-commands)
+
+## Transport and lifecycle
 
 - **Activation:** start `fallout2-ce.exe --test-agent=<port>` (optional `--test-window=hidden`). Without `--test-agent`, the agent stays completely inert.
 - **Connection:** the engine connects as a TCP client to `127.0.0.1:<port>` after engine initialization (`testAgentInit`). Nothing listens inside the game process.
@@ -19,7 +28,7 @@ Authoritative specification for the JSON-lines protocol implemented in `src/test
 
 ---
 
-## Inbound Commands (Driver to Engine)
+## Commands from the driver
 
 | Command | Exact JSON format | Response / Effect |
 |---|---|---|
@@ -45,9 +54,9 @@ Unknown commands return:
 
 ---
 
-## Outbound Messages (Engine to Driver)
+## Messages from the engine
 
-### Control & Query Responses
+### Control and query responses
 
 | `type` | Fields | When emitted |
 |---|---|---|
@@ -67,7 +76,7 @@ Unknown commands return:
 | `error` | `message` | Invalid command or invalid precondition (e.g. `not in game`) |
 | `crash` | `code`, `dump` (`"test-agent-crash.dmp"`) | Unhandled Windows SEH exception |
 
-### Async Telemetry & Engine Events
+### Async telemetry and engine events
 
 | `type` | `name` / Fields | Source in engine |
 |---|---|---|
@@ -88,15 +97,15 @@ Unknown commands return:
 
 ---
 
-## Screen Names (`heartbeat.screen`)
+## Screen names
 
 Derived from `GameMode` flags plus explicit overrides: `main-menu`, `movie` (auto-skipped via `KEY_ESCAPE`), `field`, `dialog`, `combat`, `worldmap`, `inventory`, `loot`, `barter`, `pipboy`, `charscreen`, `options`, `loadsave`, `unknown`.
 
 ---
 
-## Phase 2 Commands (Protocol v2)
+## Direct state commands
 
-All commands below require `--test-agent=<port>` and are inert during normal gameplay.
+These commands require `--test-agent=<port>` and are inert during normal gameplay. The v2 state commands remain supported; `hello` reports the current protocol version and capabilities.
 
 | Command | Response | Notes |
 |---|---|---|
@@ -115,7 +124,7 @@ All commands below require `--test-agent=<port>` and are inert during normal gam
 
 ---
 
-## Phase 4/5 Commands (Protocol v3)
+## Protocol v3 commands
 
 All commands below use flexible key-value JSON parsing (field order independent) and respect the 4095-byte inbound line limit.
 

@@ -15,7 +15,7 @@ This fork is maintained for automated testing. It is not aimed at an upstream me
 
 Reasons and history: [`BEHAVIOUR_DECISIONS.md`](BEHAVIOUR_DECISIONS.md).
 
-Existing behaviour that now works differently. All but two `local_var` cases (global scripts, negative index) copy sfall or the original game, so mods written for sfall should be unaffected. Scripts written or tuned against upstream CE can break.
+Existing behavior that now works differently. Some `local_var` edge cases remain unverified against sfall and the original game. Scripts written or tuned against upstream CE can break.
 
 Upstream CE chose its hook order and its missing `init_hook` on purpose. This fork overrides both.
 
@@ -34,9 +34,12 @@ Upstream CE chose its hook order and its missing `init_hook` on purpose. This fo
 
 | What | Upstream CE | This fork | Proof | Search for |
 |---|---|---|---|---|
-| `map_var` out of range | -1 | 0 | The original `map_get_global_var` gives 0, sfall leaves it | `map_var` |
-| `local_var` past the map's array, negative, or in a global script | -1 | 0 | Past the array: original game. The other two: **no proof**. [Why](BEHAVIOUR_DECISIONS.md#local_var-and-map_var-that-cannot-be-read) | `local_var` |
-| `local_var` in a map script, or with no `local_vars` | -1 | -1, unchanged | **Was 0 in fork builds from `d125e973` until this fix.** Original game. [Affected scripts](BEHAVIOUR_DECISIONS.md#scripts-affected-by-no-local_vars-reads--1) | `local_var` |
+| `map_var` outside the map-variable array | -1 | 0 | Original game returns 0; sfall leaves the original routine unchanged | `map_var` |
+| `local_var` outside the map's whole local-variable array | -1 | 0 | Original game returns 0 | `local_var` |
+| `local_var` with a negative index | -1 | 0 | Original game and sfall can read the previous slot or return 0; fork rejects negative indices | `local_var` |
+| `local_var` in a global/detached context | -1 | 0 | Fork source returns 0; original-game and sfall behavior unverified | `local_var` |
+| `local_var` in a map script | -1 | -1 | Original game behavior. Fork builds at `d125e973` returned 0; `d164855d` restored -1 | `local_var` |
+| `local_var` in a script with no `local_vars` | -1 | -1 | Original game behavior. It effectively stayed -1 at `d125e973`; `d164855d` made the value explicit | `local_var` |
 | Register a hook the script already has (either function) | Fails with an error | Does nothing, no error | `RegisterHook`: one entry per script | `register_hook` |
 | Unregister a hook that is not registered | Error | Ignored | `RegisterHook` | `register_hook` |
 | `HOOK_KEYPRESS` return outside 1 to 263 (0 included) | Used as a key, so 0 blocks it | Ignored | `HookScripts/Common.cpp` `KeyPressHook` | `HOOK_KEYPRESS` |
@@ -51,7 +54,7 @@ Upstream CE chose its hook order and its missing `init_hook` on purpose. This fo
 | INI string reads | Up to 255 characters | Up to 1023 characters | `Scripting/Handlers/IniFiles.cpp` | `get_ini_string` |
 | INI file or section name at the length limit | Overflowed by one byte | Rejected | Memory safety fix, not an sfall copy | `get_ini_` |
 
-**Why `local_var` gives -1 and not 0** in a script with no `local_vars`: there is no storage, so neither value is what the script author meant. -1 blocks a one-time event, 0 repeats it forever. The original game gives -1, and the community patches fix the scripts, not the engine. So the engine keeps the original. More: [`KNOWN_FACTS.md`](KNOWN_FACTS.md).
+For the case breakdown, source paths, and evidence limits, see [`BEHAVIOUR_DECISIONS.md`](BEHAVIOUR_DECISIONS.md).
 
 ### Only if `ddraw.ini` sets them
 
