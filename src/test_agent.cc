@@ -603,7 +603,7 @@ static void testAgentObserve(int radius)
     // Written nearest first, by walking distance.
     std::multimap<int, std::string> entries;
     // One exit per destination, the nearest reachable grid stands for it.
-    std::map<int, std::pair<int, Object*>> exits;
+    std::map<std::pair<int, int>, std::pair<int, Object*>> exits;
 
     // Collected first: the engine has one shared search position, and the hit
     // test and path search below would disturb it.
@@ -619,10 +619,11 @@ static void testAgentObserve(int radius)
 
         int distance = objectGetDistanceBetween(gDude, object);
         if (FrmId(object).objectType() == OBJ_TYPE_MISC) {
-            if (isExitGridAt(object->tile, gDude->elevation)) {
-                auto found = exits.find(object->data.misc.map);
+            if (isExitGridProtoId(object)) {
+                const std::pair<int, int> destination { object->data.misc.map, object->data.misc.elevation };
+                auto found = exits.find(destination);
                 if ((found == exits.end() || distance < found->second.first) && testAgentStepsTo(object, distance) >= 0) {
-                    exits[object->data.misc.map] = { distance, object };
+                    exits[destination] = { distance, object };
                 }
             }
             continue;
@@ -673,8 +674,9 @@ static void testAgentObserve(int radius)
         Object* grid = exit.second.second;
         std::string entry = "{\"kind\":\"exit\",\"to\":";
         // No map number means the grid leads out to the world map.
-        testAgentAppendString(entry, exit.first > 0 ? mapGetName(static_cast<Map>(exit.first), static_cast<MapElevation>(grid->data.misc.elevation)) : "world map");
+        testAgentAppendString(entry, grid->data.misc.map > 0 ? mapGetName(grid->data.misc.map, static_cast<MapElevation>(grid->data.misc.elevation)) : "world map");
         entry += ",\"tile\":" + std::to_string(grid->tile) + ",\"dist\":" + std::to_string(exit.second.first);
+        entry += ",\"id\":" + std::to_string(grid->id) + ",\"toMap\":" + std::to_string(grid->data.misc.map) + ",\"toElevation\":" + std::to_string(grid->data.misc.elevation);
         // The grid hex itself must be stepped on.
         int steps = _make_path(gDude, gDude->tile, grid->tile, nullptr, 0);
         testAgentAppendSteps(entry, steps);
@@ -780,7 +782,7 @@ static Object* testAgentExitGridAt(int tile)
     }
 
     for (Object* object = objectFindFirstAtElevation(gDude->elevation); object != nullptr; object = objectFindNextAtElevation()) {
-        if (object->tile == tile && FrmId(object).objectType() == OBJ_TYPE_MISC) {
+        if (object->tile == tile && isExitGridProtoId(object) && (object->flags & OBJECT_HIDDEN) == 0) {
             return object;
         }
     }
@@ -816,7 +818,7 @@ static void testAgentSendToward(int tile)
         int bestSteps = 0;
         std::vector<Object*> grids;
         for (Object* object = objectFindFirstAtElevation(gDude->elevation); object != nullptr; object = objectFindNextAtElevation()) {
-            if (FrmId(object).objectType() == OBJ_TYPE_MISC && isExitGridAt(object->tile, gDude->elevation) && object->data.misc.map == grid->data.misc.map) {
+            if (isExitGridProtoId(object) && (object->flags & OBJECT_HIDDEN) == 0 && object->data.misc.map == grid->data.misc.map && object->data.misc.elevation == grid->data.misc.elevation) {
                 grids.push_back(object);
             }
         }
@@ -1736,7 +1738,7 @@ static void testAgentHandleListActions(const char* command)
     for (Object* obj : actionObjects) {
         if (obj == gDude || (obj->flags & OBJECT_HIDDEN) != 0) continue;
         const char* kind = testAgentObjectKind(obj);
-        bool isExit = FrmId(obj).objectType() == OBJ_TYPE_MISC && isExitGridAt(obj->tile, gDude->elevation);
+        bool isExit = isExitGridProtoId(obj);
         if (kind == nullptr && !isExit) continue;
         if (tileDistanceBetween(gDude->tile, obj->tile) > radius) continue;
         actionTargets.push_back(obj);
@@ -1750,7 +1752,7 @@ static void testAgentHandleListActions(const char* command)
     for (size_t index = 0; index < actionTargets.size() && index < kActionTargetLimit; index++) {
         Object* obj = actionTargets[index];
         const char* kind = testAgentObjectKind(obj);
-        bool isExit = FrmId(obj).objectType() == OBJ_TYPE_MISC && isExitGridAt(obj->tile, gDude->elevation);
+        bool isExit = isExitGridProtoId(obj);
         int dist = tileDistanceBetween(gDude->tile, obj->tile);
         if (!first) line += ",";
         first = false;
@@ -1765,6 +1767,9 @@ static void testAgentHandleListActions(const char* command)
             if (scriptGetScript(obj->sid, &scr) == 0 && scr != nullptr) {
                 line += ",\"sid\":" + std::to_string(scr->index + 1);
             }
+        }
+        if (isExit) {
+            line += ",\"toMap\":" + std::to_string(obj->data.misc.map) + ",\"toElevation\":" + std::to_string(obj->data.misc.elevation);
         }
         int steps = testAgentStepsTo(obj, dist);
         line += ",\"steps\":" + std::to_string(steps);
