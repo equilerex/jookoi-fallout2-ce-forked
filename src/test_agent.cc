@@ -1673,6 +1673,7 @@ static void testAgentHandleListActions(const char* command)
     std::string line = "{\"type\":\"actions\",\"ok\":true,\"revision\":" + std::to_string(gTestAgentStateRevision)
         + ",\"screen\":";
     testAgentAppendString(line, testAgentScreenName());
+    line += ",\"cursor\":" + std::to_string(static_cast<int>(gameMouseGetMode()));
     line += ",\"map\":";
     testAgentAppendString(line, mapGetName(mapGetCurrentMap(), gDude->elevation));
     line += ",\"menuGeneration\":" + std::to_string(gameDialogGetMenuGeneration());
