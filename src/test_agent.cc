@@ -1558,12 +1558,14 @@ static std::string testAgentReadFactJson(const std::string& key, std::string* ra
         return okStr(testAgentScreenName());
     }
     if (key.rfind("local:", 0) == 0) {
-        // local:<script>@<instance>:<var> or local:<script>:<var>
-        size_t secondColon = key.find(':', 6);
+        // local:<script>[@<instance>]:<var>, with an optional route-key "script:" scope.
+        size_t scriptStart = 6;
+        if (key.compare(scriptStart, 7, "script:") == 0) scriptStart += 7;
+        size_t secondColon = key.find(':', scriptStart);
         if (secondColon == std::string::npos) {
             return fail("unsupported", "malformed local key");
         }
-        std::string scope = key.substr(6, secondColon - 6);
+        std::string scope = key.substr(scriptStart, secondColon - scriptStart);
         int varIdx = atoi(key.c_str() + secondColon + 1);
         std::string scriptName = scope;
         int wantInstance = -1;
