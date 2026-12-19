@@ -651,6 +651,12 @@ static void testAgentObserve(int radius)
         testAgentAppendSteps(entry, steps);
         if (strcmp(kind, "door") == 0) {
             entry += std::string(",\"open\":") + (objectIsOpen(object) != 0 ? "true" : "false");
+            entry += std::string(",\"locked\":") + (objectIsLocked(object) ? "true" : "false");
+            entry += std::string(",\"jammed\":") + (objectIsJammed(object) ? "true" : "false");
+            Script* script = nullptr;
+            if (object->sid != -1 && scriptGetScript(object->sid, &script) == 0 && script != nullptr) {
+                entry += ",\"sid\":" + std::to_string(script->index + 1);
+            }
         }
         if (strcmp(kind, "critter") == 0) {
             if (_obj_action_can_talk_to(object)) {
