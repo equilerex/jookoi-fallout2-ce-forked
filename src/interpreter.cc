@@ -2927,6 +2927,15 @@ int programFindProcedure(Program* program, const char* name)
     return -1;
 }
 
+const char* programGetProcedureName(Program* program, int procedureIndex)
+{
+    if (program == nullptr || procedureIndex < 0 || procedureIndex >= program->procedureCount()) return nullptr;
+    unsigned char* procedure = program->procedures + 4 + sizeof(Procedure) * procedureIndex;
+    const int identifierOffset = stackReadInt32(procedure, offsetof(Procedure, nameOffset));
+    if (identifierOffset < 0) return nullptr;
+    return programGetIdentifier(program, identifierOffset);
+}
+
 // 0x46DD2C
 void programExecuteProcedure(Program* program, int procedureIndex)
 {

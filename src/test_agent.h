@@ -63,6 +63,11 @@ void testAgentHandleHook(int hookType, int scriptCount, const char* argsJson, co
 void testAgentHandleScriptError(const char* message);
 // One event per unique (script, bytecode offset, taken) branch edge when trace_branch is enabled.
 void testAgentHandleBranch(const Program* program, int offset, bool taken);
+// Dialogue choice identity is checked again inside the game-dialog dispatch path.
+void testAgentSetPendingDialogChoice(const char* token, int menuGeneration, int speakerId, const char* scriptName, const char* handlerName,
+    bool hasMessageListId, int messageListId, bool hasMessageId, int messageId);
+bool testAgentValidateDialogChoiceDispatch(int optionIndex);
+void testAgentReportDialogChoiceDispatch();
 void testAgentSetMainMenu(bool active);
 void testAgentSetInGame(bool active);
 

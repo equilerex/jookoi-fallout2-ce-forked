@@ -79,6 +79,23 @@ static HWND gTestAgentWindow;
 static const char* testAgentSide(const Object* critter);
 #endif
 static int gTestAgentPort;
+static std::string gTestAgentLastDialogChoiceToken;
+static std::string gTestAgentLastDialogChoiceHandler;
+static std::string gTestAgentLastDialogChoiceStatus;
+static std::string gTestAgentLastDialogChoiceReason;
+struct TestAgentPendingDialogChoice {
+    bool active = false;
+    std::string token;
+    std::string scriptName;
+    std::string handlerName;
+    int menuGeneration = -1;
+    int speakerId = 0;
+    bool hasMessageListId = false;
+    int messageListId = -1;
+    bool hasMessageId = false;
+    int messageId = -1;
+};
+static TestAgentPendingDialogChoice gTestAgentPendingDialogChoice;
 
 void testAgentParseArguments(int argc, char** argv)
 {
@@ -124,6 +141,80 @@ void testAgentSetMainMenu(bool active)
 void testAgentSetInGame(bool active)
 {
     gTestAgentInGame = active;
+}
+
+void testAgentSetPendingDialogChoice(const char* token, int menuGeneration, int speakerId, const char* scriptName, const char* handlerName,
+    bool hasMessageListId, int messageListId, bool hasMessageId, int messageId)
+{
+    gTestAgentPendingDialogChoice = {};
+    gTestAgentPendingDialogChoice.active = true;
+    gTestAgentPendingDialogChoice.token = token != nullptr ? token : "";
+    gTestAgentPendingDialogChoice.menuGeneration = menuGeneration;
+    gTestAgentPendingDialogChoice.speakerId = speakerId;
+    gTestAgentPendingDialogChoice.scriptName = scriptName != nullptr ? scriptName : "";
+    gTestAgentPendingDialogChoice.handlerName = handlerName != nullptr ? handlerName : "";
+    gTestAgentPendingDialogChoice.hasMessageListId = hasMessageListId;
+    gTestAgentPendingDialogChoice.messageListId = messageListId;
+    gTestAgentPendingDialogChoice.hasMessageId = hasMessageId;
+    gTestAgentPendingDialogChoice.messageId = messageId;
+    gTestAgentLastDialogChoiceToken.clear();
+    gTestAgentLastDialogChoiceHandler.clear();
+    gTestAgentLastDialogChoiceStatus = "pending";
+    gTestAgentLastDialogChoiceReason.clear();
+}
+
+bool testAgentValidateDialogChoiceDispatch(int optionIndex)
+{
+    if (!gTestAgentPendingDialogChoice.active) return true;
+
+    const auto& pending = gTestAgentPendingDialogChoice;
+    const char* scriptName = gameDialogGetReplyScriptName();
+    const char* handlerName = gameDialogGetOptionProcedureName(optionIndex);
+    const int procedureIndex = gameDialogGetOptionProcedureIndex(optionIndex);
+    std::string reason;
+    if (!gameDialogIsAwaitingChoice() || gameDialogGetMenuGeneration() != static_cast<unsigned int>(pending.menuGeneration)) reason = "stale_menu_generation";
+    else if (gameDialogGetSpeakerId() != pending.speakerId || scriptName == nullptr || pending.scriptName != scriptName) reason = "stale_dialog_identity";
+    else if (procedureIndex <= 0 || handlerName == nullptr || pending.handlerName != handlerName) reason = "handler_mismatch_or_not_dispatchable";
+    else if (pending.hasMessageListId
+        && (gameDialogGetOptionMessageListId(optionIndex) != pending.messageListId
+            || gameDialogGetOptionMessageId(optionIndex) != pending.messageId)) reason = "message_identity_mismatch";
+    else {
+        int matches = 0;
+        int exactMatches = 0;
+        for (int index = 0; index < gameDialogGetOptionCount(); index++) {
+            if (gameDialogGetOptionProcedureIndex(index) <= 0) continue;
+            const char* candidate = gameDialogGetOptionProcedureName(index);
+            if (candidate == nullptr || pending.handlerName != candidate) continue;
+            matches++;
+            const bool listMatches = !pending.hasMessageListId || gameDialogGetOptionMessageListId(index) == pending.messageListId;
+            const bool idMatches = !pending.hasMessageId || gameDialogGetOptionMessageId(index) == pending.messageId;
+            if (listMatches && idMatches) exactMatches++;
+        }
+        if (matches == 0) reason = "handler_not_in_current_menu";
+        else if (pending.hasMessageListId != pending.hasMessageId) reason = "incomplete_message_identity";
+        else if (matches > 1 && !pending.hasMessageListId) reason = "ambiguous_handler_without_message_identity";
+        else if (pending.hasMessageListId && exactMatches != 1) reason = "message_identity_not_unique";
+    }
+
+    if (!reason.empty()) {
+        gTestAgentLastDialogChoiceToken = pending.token;
+        gTestAgentLastDialogChoiceStatus = "refused";
+        gTestAgentLastDialogChoiceReason = reason;
+        gTestAgentPendingDialogChoice.active = false;
+        return false;
+    }
+    gTestAgentPendingDialogChoice.handlerName = handlerName;
+    return true;
+}
+
+void testAgentReportDialogChoiceDispatch()
+{
+    if (!gTestAgentPendingDialogChoice.active) return;
+    gTestAgentLastDialogChoiceToken = gTestAgentPendingDialogChoice.token;
+    gTestAgentLastDialogChoiceHandler = gTestAgentPendingDialogChoice.handlerName;
+    gTestAgentLastDialogChoiceStatus = "invoked";
+    gTestAgentLastDialogChoiceReason.clear();
+    gTestAgentPendingDialogChoice.active = false;
 }
 
 #ifdef _WIN32
@@ -1584,20 +1675,65 @@ static void testAgentHandleListActions(const char* command)
     testAgentAppendString(line, testAgentScreenName());
     line += ",\"map\":";
     testAgentAppendString(line, mapGetName(mapGetCurrentMap(), gDude->elevation));
+    line += ",\"menuGeneration\":" + std::to_string(gameDialogGetMenuGeneration());
+    line += ",\"speakerId\":" + std::to_string(gameDialogGetSpeakerId());
+    if (const char* scriptName = gameDialogGetReplyScriptName()) {
+        line += ",\"scriptName\":";
+        testAgentAppendString(line, scriptName);
+    }
+    if (gTestAgentPendingDialogChoice.active) {
+        line += ",\"pendingDialogChoiceToken\":";
+        testAgentAppendString(line, gTestAgentPendingDialogChoice.token.c_str());
+    }
+    if (!gTestAgentLastDialogChoiceToken.empty()) {
+        line += ",\"lastDialogChoiceToken\":";
+        testAgentAppendString(line, gTestAgentLastDialogChoiceToken.c_str());
+        line += ",\"lastDialogChoiceStatus\":";
+        testAgentAppendString(line, gTestAgentLastDialogChoiceStatus.c_str());
+        if (!gTestAgentLastDialogChoiceHandler.empty()) {
+            line += ",\"lastInvokedHandler\":";
+            testAgentAppendString(line, gTestAgentLastDialogChoiceHandler.c_str());
+        }
+        if (!gTestAgentLastDialogChoiceReason.empty()) {
+            line += ",\"lastDialogChoiceReason\":";
+            testAgentAppendString(line, gTestAgentLastDialogChoiceReason.c_str());
+        }
+    }
     line += ",\"dialogOptions\":[";
     if (gameDialogIsAwaitingChoice()) {
         for (int idx = 0; idx < gameDialogGetOptionCount(); idx++) {
             if (idx != 0) line += ",";
             line += "{\"id\":" + std::to_string(idx + 1) + ",\"key\":" + std::to_string('1' + idx) + ",\"text\":";
             testAgentAppendString(line, gameDialogGetOptionText(idx));
+            line += ",\"index\":" + std::to_string(idx + 1);
+            const int procedureIndex = gameDialogGetOptionProcedureIndex(idx);
+            line += ",\"procedureIndex\":" + std::to_string(procedureIndex);
+            if (procedureIndex > 0) {
+                const char* procedureName = gameDialogGetOptionProcedureName(idx);
+                if (procedureName != nullptr) {
+                    line += ",\"procedureName\":";
+                    testAgentAppendString(line, procedureName);
+                }
+            }
+            const int messageListId = gameDialogGetOptionMessageListId(idx);
+            const int messageId = gameDialogGetOptionMessageId(idx);
+            if (messageListId >= 0) line += ",\"messageListId\":" + std::to_string(messageListId);
+            if (messageId >= 0) line += ",\"messageId\":" + std::to_string(messageId);
             line += "}";
         }
     }
     line += "],\"targets\":[";
     bool first = true;
     int count = 0;
-    for (Object* obj = objectFindFirstAtElevation(gDude->elevation); obj != nullptr && count < 64; obj = objectFindNextAtElevation()) {
-        if (obj == gDude) continue;
+    // Object lookup uses a shared search cursor. Path and hit-test helpers below
+    // also use it, so snapshot the map objects before inspecting individual targets.
+    std::vector<Object*> actionObjects;
+    for (Object* obj = objectFindFirstAtElevation(gDude->elevation); obj != nullptr; obj = objectFindNextAtElevation()) {
+        actionObjects.push_back(obj);
+    }
+    for (Object* obj : actionObjects) {
+        if (count >= 64) break;
+        if (obj == gDude || (obj->flags & OBJECT_HIDDEN) != 0) continue;
         const char* kind = testAgentObjectKind(obj);
         bool isExit = FrmId(obj).objectType() == OBJ_TYPE_MISC && isExitGridAt(obj->tile, gDude->elevation);
         if (kind == nullptr && !isExit) continue;
@@ -1667,16 +1803,80 @@ static void testAgentHandlePerformAction(const char* command)
         return;
     }
     if (verb == "dialog_option") {
+        const auto refuseDialogChoice = [](const char* reason) {
+            std::string line = "{\"type\":\"action_result\",\"ok\":false,\"refused\":true,\"reason\":";
+            testAgentAppendString(line, reason);
+            line += ",\"revision\":" + std::to_string(gTestAgentStateRevision) + "}\n";
+            testAgentSend(line.c_str());
+        };
         int option = 0;
         if (!gameDialogIsAwaitingChoice() || !testAgentExtractJsonInt(command, "option", option)
             || option < 1 || option > gameDialogGetOptionCount()) {
-            testAgentSend("{\"type\":\"action_result\",\"ok\":false,\"refused\":true,\"reason\":\"invalid_dialog_option\"}\n");
+            refuseDialogChoice("invalid_dialog_option");
             return;
         }
+        int expectedMenuGeneration = -1;
+        int expectedSpeakerId = 0;
+        std::string expectedScriptName;
+        std::string expectedHandler;
+        std::string actionToken;
+        int expectedMessageListId = -1;
+        int expectedMessageId = -1;
+        const bool hasMessageListId = testAgentExtractJsonInt(command, "expectedMessageListId", expectedMessageListId);
+        const bool hasMessageId = testAgentExtractJsonInt(command, "expectedMessageId", expectedMessageId);
+        if (!testAgentExtractJsonInt(command, "expectedMenuGeneration", expectedMenuGeneration)
+            || !testAgentExtractJsonInt(command, "expectedSpeakerId", expectedSpeakerId)
+            || !testAgentExtractJsonString(command, "expectedScriptName", expectedScriptName)
+            || !testAgentExtractJsonString(command, "expectedHandler", expectedHandler)
+            || !testAgentExtractJsonString(command, "actionToken", actionToken)
+            || actionToken.empty() || hasMessageListId != hasMessageId || gTestAgentPendingDialogChoice.active) {
+            refuseDialogChoice("incomplete_dialog_identity");
+            return;
+        }
+        const char* scriptName = gameDialogGetReplyScriptName();
+        const int selectedIndex = option - 1;
+        const int procedureIndex = gameDialogGetOptionProcedureIndex(selectedIndex);
+        const char* procedureName = gameDialogGetOptionProcedureName(selectedIndex);
+        if (expectedMenuGeneration != static_cast<int>(gameDialogGetMenuGeneration())
+            || expectedSpeakerId != gameDialogGetSpeakerId()
+            || scriptName == nullptr || expectedScriptName != scriptName) {
+            refuseDialogChoice("stale_dialog_identity");
+            return;
+        }
+        if (procedureIndex <= 0 || procedureName == nullptr || expectedHandler != procedureName) {
+            refuseDialogChoice("handler_mismatch_or_not_dispatchable");
+            return;
+        }
+        if (hasMessageListId
+            && (gameDialogGetOptionMessageListId(selectedIndex) != expectedMessageListId
+                || gameDialogGetOptionMessageId(selectedIndex) != expectedMessageId)) {
+            refuseDialogChoice("message_identity_mismatch");
+            return;
+        }
+        int handlerMatches = 0;
+        int exactMatches = 0;
+        for (int index = 0; index < gameDialogGetOptionCount(); index++) {
+            if (gameDialogGetOptionProcedureIndex(index) <= 0) continue;
+            const char* candidate = gameDialogGetOptionProcedureName(index);
+            if (candidate == nullptr || expectedHandler != candidate) continue;
+            handlerMatches++;
+            const bool listMatches = !hasMessageListId || gameDialogGetOptionMessageListId(index) == expectedMessageListId;
+            const bool idMatches = !hasMessageId || gameDialogGetOptionMessageId(index) == expectedMessageId;
+            if (listMatches && idMatches) exactMatches++;
+        }
+        if (handlerMatches == 0 || (hasMessageListId && exactMatches != 1)
+            || (!hasMessageListId && handlerMatches != 1)) {
+            refuseDialogChoice("ambiguous_or_missing_handler");
+            return;
+        }
+        testAgentSetPendingDialogChoice(actionToken.c_str(), expectedMenuGeneration, expectedSpeakerId, expectedScriptName.c_str(), expectedHandler.c_str(),
+            hasMessageListId, expectedMessageListId, hasMessageId, expectedMessageId);
         enqueueInputEvent('1' + (option - 1));
         gTestAgentStateRevision++;
         std::string line = "{\"type\":\"action_result\",\"ok\":true,\"accepted\":true,\"revision\":"
-            + std::to_string(gTestAgentStateRevision) + "}\n";
+            + std::to_string(gTestAgentStateRevision) + ",\"actionToken\":";
+        testAgentAppendString(line, actionToken.c_str());
+        line += "}\n";
         testAgentSend(line.c_str());
         return;
     }

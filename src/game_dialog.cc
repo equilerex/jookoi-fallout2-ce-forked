@@ -45,6 +45,7 @@
 #include "skill.h"
 #include "stat.h"
 #include "svga.h"
+#include "test_agent.h"
 #include "text_font.h"
 #include "text_object.h"
 #include "tile.h"
@@ -653,6 +654,7 @@ static HeadFidget gameDialogFidgetReaction;
 
 // 0x58F4D4 dialogBlock
 static Program* dialogReplyProgram;
+static unsigned int gameDialogMenuGeneration = 0;
 
 // 0x58F4D8
 static int dialogReplyMessageListId;
@@ -858,6 +860,42 @@ int gameDialogGetOptionCount()
 const char* gameDialogGetOptionText(int index)
 {
     return index >= 0 && index < gameDialogOptionEntriesLength ? dialogOptionEntries[index].text : "";
+}
+
+unsigned int gameDialogGetMenuGeneration()
+{
+    return gameDialogMenuGeneration;
+}
+
+const char* gameDialogGetReplyScriptName()
+{
+    return dialogReplyProgram != nullptr ? dialogReplyProgram->name : nullptr;
+}
+
+int gameDialogGetSpeakerId()
+{
+    return gGameDialogSpeaker != nullptr ? gGameDialogSpeaker->id : 0;
+}
+
+int gameDialogGetOptionProcedureIndex(int index)
+{
+    return index >= 0 && index < gameDialogOptionEntriesLength ? dialogOptionEntries[index].proc : -1;
+}
+
+const char* gameDialogGetOptionProcedureName(int index)
+{
+    const int procedureIndex = gameDialogGetOptionProcedureIndex(index);
+    return programGetProcedureName(dialogReplyProgram, procedureIndex);
+}
+
+int gameDialogGetOptionMessageListId(int index)
+{
+    return index >= 0 && index < gameDialogOptionEntriesLength ? dialogOptionEntries[index].messageListId : -1;
+}
+
+int gameDialogGetOptionMessageId(int index)
+{
+    return index >= 0 && index < gameDialogOptionEntriesLength ? dialogOptionEntries[index].messageId : -1;
 }
 
 // gdialogEnter
@@ -1312,6 +1350,7 @@ int gameDialogAddTextOptionWithProc(int messageListId, const char* text, int pro
 // 0x445640
 int gameDialogSetMessageReply(Program* program, int messageListId, int messageId)
 {
+    gameDialogMenuGeneration++;
     gameDialogAddReviewMessage(messageListId, messageId);
 
     dialogReplyProgram = program;
@@ -1327,6 +1366,7 @@ int gameDialogSetMessageReply(Program* program, int messageListId, int messageId
 // 0x44567C
 int gameDialogSetTextReply(Program* program, int messageListId, const char* text)
 {
+    gameDialogMenuGeneration++;
     if (text == nullptr) {
         text = "";
     }
@@ -1442,6 +1482,7 @@ int gameDialogAddMessageOption(int messageListId, int messageId, int reaction)
     }
 
     GameDialogOptionEntry* optionEntry = &(dialogOptionEntries[gameDialogOptionEntriesLength]);
+    gameDialogMenuGeneration++;
     optionEntry->messageListId = messageListId;
     optionEntry->messageId = messageId;
     optionEntry->reaction = reaction;
@@ -1462,6 +1503,7 @@ int gameDialogAddTextOption(int messageListId, const char* text, int reaction)
     }
 
     GameDialogOptionEntry* optionEntry = &(dialogOptionEntries[gameDialogOptionEntriesLength]);
+    gameDialogMenuGeneration++;
     optionEntry->messageListId = -4;
     optionEntry->messageId = -4;
     optionEntry->reaction = reaction;
@@ -2254,6 +2296,9 @@ int gameDialogProcessUI()
 // 0x4468DC
 int _gdProcessChoice(int optionIndex)
 {
+    if (!testAgentValidateDialogChoiceDispatch(optionIndex)) {
+        return 0;
+    }
     // FIXME: There is a buffer underread bug when `optionIndex` is -1 (pressing 0 on the
     // keyboard, see `_gdProcess`). When it happens the game looks into unused
     // continuation of `dialogReplyText` (within 0x58F868-0x58FF70 range) which
@@ -2310,6 +2355,7 @@ int _gdProcessChoice(int optionIndex)
     if (_gdReenterLevel < 2) {
         if (dialogOptionEntry->proc != 0) {
             programExecuteProcedure(dialogReplyProgram, dialogOptionEntry->proc);
+            testAgentReportDialogChoiceDispatch();
         }
     }
 

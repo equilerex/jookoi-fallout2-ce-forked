@@ -258,6 +258,8 @@ void _interpretClose();
 void programInterpret(Program* program, int numInstructions);
 void programExecuteProcedureAsync(Program* program, int procedureIndex);
 int programFindProcedure(Program* prg, const char* name);
+const char* programGetProcedureName(Program* program, int procedureIndex);
+const char* programGetProcedureName(Program* program, int procedureIndex);
 void programExecuteProcedure(Program* program, int procedureIndex);
 void programProcessProcedureEvents(Program* program);
 void programListNodeCreate(Program* program);
