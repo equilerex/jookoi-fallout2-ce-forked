@@ -48,6 +48,7 @@
 #include "interface.h"
 #include "interpreter.h"
 #include "item.h"
+#include "inventory.h"
 #include "kb.h"
 #include "loadsave.h"
 #include "map.h"
@@ -2060,7 +2061,64 @@ static void testAgentHandleCommand(const char* command)
     }
 
     if (strcmp(command, "{\"cmd\":\"hello\"}") == 0) {
-        testAgentSend("{\"type\":\"hello\",\"version\":3,\"capabilities\":[\"gvar\",\"mvar\",\"stat\",\"skill\",\"perk\",\"traits\",\"seed_rng\",\"read_state\",\"state_delta\",\"trace_branch\",\"list_actions\",\"path_query\",\"perform_action\"]}\n");
+        testAgentSend("{\"type\":\"hello\",\"version\":3,\"capabilities\":[\"gvar\",\"mvar\",\"stat\",\"skill\",\"perk\",\"traits\",\"seed_rng\",\"read_state\",\"state_delta\",\"trace_branch\",\"list_actions\",\"path_query\",\"perform_action\",\"inventory_equip\",\"inventory_use\"]}\n");
+        return;
+    }
+
+    if (strstr(command, "\"cmd\":\"inventory_equip\"") != nullptr) {
+        int pid = -1;
+        std::string slot;
+        if (!gTestAgentInGame || gDude == nullptr || testAgentScreenName() != std::string("field")
+            || !testAgentExtractJsonInt(command, "pid", pid) || pid <= 0
+            || !testAgentExtractJsonString(command, "slot", slot)) {
+            testAgentSend("{\"type\":\"inventory_equip\",\"ok\":false,\"error\":\"invalid_state_or_arguments\"}\n");
+            return;
+        }
+        Object* item = objectGetCarriedObjectByProtoId(gDude, ProtoId(pid));
+        Hand hand;
+        if (slot == "left" || slot == "armor") hand = HAND_LEFT;
+        else if (slot == "right") hand = HAND_RIGHT;
+        else {
+            testAgentSend("{\"type\":\"inventory_equip\",\"ok\":false,\"error\":\"unsupported_slot\"}\n");
+            return;
+        }
+        if (item == nullptr || inventoryEquipFunc(gDude, item, hand, false) != 0) {
+            testAgentSend("{\"type\":\"inventory_equip\",\"ok\":false,\"error\":\"item_missing_or_not_equippable\"}\n");
+            return;
+        }
+        testAgentSend("{\"type\":\"inventory_equip\",\"ok\":true}\n");
+        return;
+    }
+
+    if (strstr(command, "\"cmd\":\"inventory_use\"") != nullptr) {
+        int pid = -1;
+        std::string action;
+        if (!gTestAgentInGame || gDude == nullptr || testAgentScreenName() != std::string("field")
+            || !testAgentExtractJsonInt(command, "pid", pid) || pid <= 0
+            || !testAgentExtractJsonString(command, "action", action) || action != "use") {
+            testAgentSend("{\"type\":\"inventory_use\",\"ok\":false,\"error\":\"invalid_state_or_arguments\"}\n");
+            return;
+        }
+        int targetId = 0;
+        if (testAgentExtractJsonInt(command, "target", targetId)) {
+            testAgentSend("{\"type\":\"inventory_use\",\"ok\":false,\"error\":\"targeted_use_not_supported\"}\n");
+            return;
+        }
+        Object* item = objectGetCarriedObjectByProtoId(gDude, ProtoId(pid));
+        if (item == nullptr) {
+            testAgentSend("{\"type\":\"inventory_use\",\"ok\":false,\"error\":\"item_not_carried\"}\n");
+            return;
+        }
+        // The timer quantity window defaults to 60 seconds. Queue its accept
+        // key before entering the game's modal item-use path so the test-agent
+        // socket remains responsive and the ordinary CE handler owns the use.
+        if (explosiveIsExplosive(ProtoId(item))) enqueueInputEvent(KEY_RETURN);
+        UseItemResultCode result = objectUseItem(gDude, item);
+        if (result == USE_ITEM_RESULT_ERROR) {
+            testAgentSend("{\"type\":\"inventory_use\",\"ok\":false,\"error\":\"game_rejected_item_use\"}\n");
+            return;
+        }
+        testAgentSend("{\"type\":\"inventory_use\",\"ok\":true}\n");
         return;
     }
 
