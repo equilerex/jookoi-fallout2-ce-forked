@@ -52,6 +52,7 @@
 #include "loadsave.h"
 #include "map.h"
 #include "object.h"
+#include "proto.h"
 #include "perk.h"
 #include "proto_instance.h"
 #include "random.h"
@@ -1725,9 +1726,7 @@ static void testAgentHandleListActions(const char* command)
             line += "}";
         }
     }
-    line += "],\"targets\":[";
-    bool first = true;
-    int count = 0;
+    std::vector<Object*> actionTargets;
     // Object lookup uses a shared search cursor. Path and hit-test helpers below
     // also use it, so snapshot the map objects before inspecting individual targets.
     std::vector<Object*> actionObjects;
@@ -1735,21 +1734,32 @@ static void testAgentHandleListActions(const char* command)
         actionObjects.push_back(obj);
     }
     for (Object* obj : actionObjects) {
-        if (count >= 64) break;
         if (obj == gDude || (obj->flags & OBJECT_HIDDEN) != 0) continue;
         const char* kind = testAgentObjectKind(obj);
         bool isExit = FrmId(obj).objectType() == OBJ_TYPE_MISC && isExitGridAt(obj->tile, gDude->elevation);
         if (kind == nullptr && !isExit) continue;
+        if (tileDistanceBetween(gDude->tile, obj->tile) > radius) continue;
+        actionTargets.push_back(obj);
+    }
+    constexpr size_t kActionTargetLimit = 64;
+    line += "],\"targetCount\":" + std::to_string(actionTargets.size());
+    line += ",\"targetLimit\":" + std::to_string(kActionTargetLimit);
+    line += std::string(",\"targetsComplete\":") + (actionTargets.size() <= kActionTargetLimit ? "true" : "false");
+    line += ",\"targets\":[";
+    bool first = true;
+    for (size_t index = 0; index < actionTargets.size() && index < kActionTargetLimit; index++) {
+        Object* obj = actionTargets[index];
+        const char* kind = testAgentObjectKind(obj);
+        bool isExit = FrmId(obj).objectType() == OBJ_TYPE_MISC && isExitGridAt(obj->tile, gDude->elevation);
         int dist = tileDistanceBetween(gDude->tile, obj->tile);
-        if (dist > radius) continue;
         if (!first) line += ",";
         first = false;
-        count++;
         line += "{\"id\":" + std::to_string(obj->id) + ",\"kind\":";
         testAgentAppendString(line, isExit ? "exit" : kind);
         line += ",\"name\":";
         testAgentAppendString(line, objectGetName(obj));
         line += ",\"tile\":" + std::to_string(obj->tile);
+        line += ",\"pid\":" + std::to_string(ProtoId(obj).pid());
         if (obj->sid != -1) {
             Script* scr = nullptr;
             if (scriptGetScript(obj->sid, &scr) == 0 && scr != nullptr) {
