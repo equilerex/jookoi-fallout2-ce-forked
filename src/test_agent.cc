@@ -76,6 +76,7 @@ static bool gTestAgentManual;
 // An injected click is running. It owns the mouse, also in manual mode.
 static bool gTestAgentClicking;
 static bool gTestAgentHidesWindow;
+static int gTestAgentTimerChoice = -1;
 #ifdef _WIN32
 static HWND gTestAgentWindow;
 static const char* testAgentSide(const Object* critter);
@@ -128,6 +129,18 @@ void testAgentParseArguments(int argc, char** argv)
 bool testAgentIsActive()
 {
     return gTestAgentPort != 0;
+}
+
+void testAgentSetTimerChoice(int seconds)
+{
+    gTestAgentTimerChoice = seconds;
+}
+
+int testAgentConsumeTimerChoice()
+{
+    int seconds = gTestAgentTimerChoice;
+    gTestAgentTimerChoice = -1;
+    return testAgentIsActive() ? seconds : -1;
 }
 
 bool testAgentControlsInput()
@@ -2092,6 +2105,7 @@ static void testAgentHandleCommand(const char* command)
 
     if (strstr(command, "\"cmd\":\"inventory_use\"") != nullptr) {
         int pid = -1;
+        int seconds = 60;
         std::string action;
         if (!gTestAgentInGame || gDude == nullptr || testAgentScreenName() != std::string("field")
             || !testAgentExtractJsonInt(command, "pid", pid) || pid <= 0
@@ -2109,11 +2123,17 @@ static void testAgentHandleCommand(const char* command)
             testAgentSend("{\"type\":\"inventory_use\",\"ok\":false,\"error\":\"item_not_carried\"}\n");
             return;
         }
-        // The timer quantity window defaults to 60 seconds. Queue its accept
-        // key before entering the game's modal item-use path so the test-agent
-        // socket remains responsive and the ordinary CE handler owns the use.
-        if (explosiveIsExplosive(ProtoId(item))) enqueueInputEvent(KEY_RETURN);
+        const bool explosive = explosiveIsExplosive(ProtoId(item));
+        if (testAgentExtractJsonInt(command, "seconds", seconds)
+            && (!explosive || seconds < 10 || seconds > 180 || seconds % 10 != 0)) {
+            testAgentSend("{\"type\":\"inventory_use\",\"ok\":false,\"error\":\"invalid_timer_seconds\"}\n");
+            return;
+        }
+        // The game timer selector is modal. The test-agent supplies its chosen
+        // value at that boundary, then runs the ordinary CE item-use handler.
+        if (explosive) testAgentSetTimerChoice(seconds);
         UseItemResultCode result = objectUseItem(gDude, item);
+        testAgentSetTimerChoice(-1);
         if (result == USE_ITEM_RESULT_ERROR) {
             testAgentSend("{\"type\":\"inventory_use\",\"ok\":false,\"error\":\"game_rejected_item_use\"}\n");
             return;
@@ -2451,6 +2471,15 @@ void testAgentExit()
 }
 
 #else
+
+void testAgentSetTimerChoice(int)
+{
+}
+
+int testAgentConsumeTimerChoice()
+{
+    return -1;
+}
 
 void testAgentInit()
 {

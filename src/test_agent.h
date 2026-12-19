@@ -20,6 +20,8 @@ void testAgentParseArguments(int argc, char** argv);
 // True for a test run. The window then ignores focus and the real mouse and
 // keyboard.
 bool testAgentIsActive();
+void testAgentSetTimerChoice(int seconds);
+int testAgentConsumeTimerChoice();
 
 // True while the agent owns mouse and keyboard. False without an agent, and
 // after the driver hands the game to a person ("control" command).

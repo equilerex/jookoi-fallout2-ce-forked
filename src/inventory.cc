@@ -51,6 +51,7 @@
 #include "skill.h"
 #include "stat.h"
 #include "svga.h"
+#include "test_agent.h"
 #include "text_font.h"
 #include "tile.h"
 #include "window_manager.h"
@@ -6755,6 +6756,11 @@ static int inventoryQuantityWindowFree(int inventoryWindowType)
 // 0x477074 inven_set_timer
 int inventorySetTimer(Object* item)
 {
+    int agentSeconds = testAgentConsumeTimerChoice();
+    if (agentSeconds >= 10 && agentSeconds <= 180 && agentSeconds % 10 == 0) {
+        return agentSeconds;
+    }
+
     bool isInitialized = _inven_is_initialized;
 
     if (!isInitialized) {
