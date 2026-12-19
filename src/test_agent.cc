@@ -589,6 +589,7 @@ static void testAgentObserve(int radius)
 
     std::string line = "{\"type\":\"observe\",\"map\":";
     testAgentAppendString(line, mapGetName(mapGetCurrentMap(), gDude->elevation));
+    line += ",\"mapIndex\":" + std::to_string(mapGetCurrentMap());
     line += ",\"screen\":\"";
     line += testAgentScreenName();
     line += "\",\"player\":{\"tile\":" + std::to_string(gDude->tile)
@@ -645,6 +646,7 @@ static void testAgentObserve(int radius)
         int steps = testAgentStepsTo(object, distance);
         std::string entry = std::string("{\"kind\":\"") + kind + "\",\"name\":";
         testAgentAppendString(entry, objectGetName(object));
+        entry += ",\"id\":" + std::to_string(object->id) + ",\"pid\":" + std::to_string(object->pid);
         entry += ",\"tile\":" + std::to_string(object->tile) + ",\"dist\":" + std::to_string(distance);
         testAgentAppendSteps(entry, steps);
         if (strcmp(kind, "door") == 0) {
