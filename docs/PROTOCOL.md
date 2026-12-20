@@ -121,6 +121,7 @@ These commands require `--test-agent=<port>` and are inert during normal gamepla
 | `{"cmd":"get_traits"}` | `{"type":"traits","trait1":T1,"trait2":T2}` | Read selected player traits |
 | `{"cmd":"set_traits","trait1":T1,"trait2":T2}` | `{"type":"traits","trait1":T1,"trait2":T2,"ok":true}` | Set selected player traits |
 | `{"cmd":"seed_rng","seed":N}` | `{"type":"seed_rng","seed":N,"ok":true}` | Seed engine PRNG (`randomSeedPrerandom`) |
+| `{"cmd":"return_to_menu"}` | `{"type":"return_to_menu","ok":true}` | Return through normal game cleanup to the main menu without restarting the engine process; the runner may then start a fresh New Game. |
 
 ---
 

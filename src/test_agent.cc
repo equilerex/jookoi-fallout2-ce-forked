@@ -1943,6 +1943,12 @@ static void testAgentHandlePerformAction(const char* command)
 
 static void testAgentHandleCommand(const char* command)
 {
+    if (strcmp(command, "{\"cmd\":\"return_to_menu\"}") == 0) {
+        _game_user_wants_to_quit = GAME_QUIT_REQUEST_MAIN_MENU;
+        testAgentSend("{\"type\":\"return_to_menu\",\"ok\":true}\n");
+        return;
+    }
+
     int code;
     if (sscanf(command, "{\"cmd\":\"key\",\"code\":%d}", &code) == 1) {
         enqueueInputEvent(code);
