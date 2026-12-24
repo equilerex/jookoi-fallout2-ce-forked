@@ -15,7 +15,7 @@ This fork is maintained for automated testing. It is not aimed at an upstream me
 
 Merged upstream CE through `b9d180c2`. From now on CE's version wins wherever both cover a feature, see [`BEHAVIOUR_DECISIONS.md`](BEHAVIOUR_DECISIONS.md). What changed for users of the fork:
 
-- `DisableArroyoEvents` and `DisableSpecialAreas` are read from `game.cfg` (`[misc] disable_arroyo_events`, `[worldmap] disable_special_areas`). CE's config migration copies `ddraw.ini` values only when the game folder has no `game.cfg` yet. With an existing one, add the keys there by hand.
+- `DisableArroyoEvents` and `DisableSpecialAreas` are read from `game.cfg` (`[misc] disable_arroyo_events`, `[worldmap] disable_special_areas`). CE's config migration copies `ddraw.ini` values only when the game folder has no `config\game#patch.cfg` yet. With an existing one, add the keys there by hand.
 - `disable_arroyo_events` skips the Arroyo movies and the game-over check only. `disable_special_areas` affects the area 45 swap only.
 - `set_palette`, critter stat opcodes, global script timers and `exec_map_update_scripts` are CE's implementations.
 - `init_hook` and `HOOK_TARGETOBJECT` still work. The hook also runs for CE's melee move-and-attack.
