@@ -3190,23 +3190,20 @@ static void _switch_hand(Object* sourceItem, Object** targetSlot, Object** sourc
 // 0x4715F8
 void adjustCritterStatsOnArmorChange(Object* critter, Object* oldArmor, Object* newArmor)
 {
-    int armorClassBonus = critterGetBonusStat(critter, STAT_ARMOR_CLASS);
     int oldArmorClass = armorGetArmorClass(oldArmor);
     int newArmorClass = armorGetArmorClass(newArmor);
-    critterSetBonusStat(critter, STAT_ARMOR_CLASS, armorClassBonus - oldArmorClass + newArmorClass);
+    critterAdjustBonusStat(critter, STAT_ARMOR_CLASS, std::int64_t { newArmorClass } - oldArmorClass);
 
     Stat damageResistanceStat = STAT_DAMAGE_RESISTANCE;
     Stat damageThresholdStat = STAT_DAMAGE_THRESHOLD;
     for (DamageType damageType = DAMAGE_TYPE_FIRST; damageType < DAMAGE_TYPE_COUNT; damageType++) {
-        int damageResistanceBonus = critterGetBonusStat(critter, damageResistanceStat);
         int oldArmorDamageResistance = armorGetDamageResistance(oldArmor, damageType);
         int newArmorDamageResistance = armorGetDamageResistance(newArmor, damageType);
-        critterSetBonusStat(critter, damageResistanceStat, damageResistanceBonus - oldArmorDamageResistance + newArmorDamageResistance);
+        critterAdjustBonusStat(critter, damageResistanceStat, std::int64_t { newArmorDamageResistance } - oldArmorDamageResistance);
 
-        int damageThresholdBonus = critterGetBonusStat(critter, damageThresholdStat);
         int oldArmorDamageThreshold = armorGetDamageThreshold(oldArmor, damageType);
         int newArmorDamageThreshold = armorGetDamageThreshold(newArmor, damageType);
-        critterSetBonusStat(critter, damageThresholdStat, damageThresholdBonus - oldArmorDamageThreshold + newArmorDamageThreshold);
+        critterAdjustBonusStat(critter, damageThresholdStat, std::int64_t { newArmorDamageThreshold } - oldArmorDamageThreshold);
 
         damageResistanceStat++;
         damageThresholdStat++;
@@ -5112,9 +5109,10 @@ int inventoryOpenLooting(Object* looter, Object* target)
             break;
         }
 
-        if (keyCode == 2502 || keyCode == KEY_LOWERCASE_A) {
+        bool takeAllShortcut = keyCode == KEY_LOWERCASE_A || keyCode == KEY_UPPERCASE_A;
+        if (keyCode == 2502 || takeAllShortcut) {
             if (!_gIsSteal) {
-                if (keyCode == KEY_LOWERCASE_A) {
+                if (takeAllShortcut) {
                     soundPlayFile("ib1p1xx1");
                 }
                 int maxCarryWeight = critterGetStat(_inven_dude, STAT_CARRY_WEIGHT);
@@ -5447,6 +5445,10 @@ static InventoryMoveResult _move_inventory(Object* item, int slotIndex, Object* 
                 }
             }
         }
+    }
+
+    if (immediate && result == INVENTORY_MOVE_RESULT_CAUGHT_STEALING) {
+        mouseCancelLeftClick();
     }
 
     inventorySetCursor(INVENTORY_WINDOW_CURSOR_HAND);

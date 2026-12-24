@@ -6,11 +6,13 @@ Source checked: `09319a50` on 2026-12-18.
 
 ## The rule
 
-Decided by the owner, 2026-12-17:
+Decided by the owner, 2026-12-24 (replaces the 2026-12-17 "match sfall" rule):
 
-1. Game and script behaviour matches sfall. Where sfall does not change the original game, that means the original game.
-2. The fork adds quality of life features on top.
-3. Deliberately not ported: raw memory access, shaders, functions sfall itself dropped.
+1. Where CE has made a choice (implementation, config location, default value), the fork follows CE.
+2. Exception: sfall features CE deprecated or refuses to support on purpose stay supported in the fork (`init_hook`).
+3. Where CE has made no choice, behaviour matches sfall. Where sfall does not change the original game, that means the original game.
+4. The fork adds quality of life features on top.
+5. Not ported: raw memory access and shaders.
 
 A change to existing behaviour needs a line in [`CHANGELOG.md`](CHANGELOG.md) and proof: sfall source, or the original engine (`fallout2-re`).
 

@@ -2,20 +2,19 @@
 //   -ffunction-sections -fdata-sections tests/arroyo_events_test.cc
 //   -Wl,-dead_strip -o /tmp/arroyo_events_test && /tmp/arroyo_events_test
 //
-// GVAR 7 (GVAR_ENEMY_ARROYO) ends the game at the next check, unless ddraw.ini
-// sets [Misc] DisableArroyoEvents.
+// GVAR 7 (GVAR_ENEMY_ARROYO) ends the game at the next check, unless game.cfg
+// sets [misc] disable_arroyo_events.
 #include "../src/scripts.cc"
 
 #include <cassert>
 #include <cstdio>
 
-static int disableArroyoEvents;
+static bool disableArroyoEvents;
 
 namespace fallout {
-bool gSfallConfigInitialized = true;
-Config gSfallConfig;
+Config gContentConfig;
 GameQuitRequest _game_user_wants_to_quit {};
-bool configGetInt(Config*, const char*, const char*, int* valuePtr)
+bool configGetBool(Config*, const char*, const char*, bool* valuePtr, bool)
 {
     *valuePtr = disableArroyoEvents;
     return true;
@@ -37,11 +36,11 @@ int main()
     using namespace fallout;
 
     GameMovie movie = MOVIE_INVALID;
-    disableArroyoEvents = 1;
+    disableArroyoEvents = true;
     _scriptsCheckGameEvents(&movie, -1);
     assert(static_cast<int>(_game_user_wants_to_quit) == 0 && movie == MOVIE_INVALID);
 
-    disableArroyoEvents = 0;
+    disableArroyoEvents = false;
     _scriptsCheckGameEvents(&movie, -1);
     assert(static_cast<int>(_game_user_wants_to_quit) == 2);
     puts("arroyo events: all checks passed");

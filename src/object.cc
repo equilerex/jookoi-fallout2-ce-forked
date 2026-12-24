@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <limits>
 #include <vector>
 
@@ -29,6 +30,7 @@
 #include "scripts.h"
 #include "settings.h"
 #include "sfall_script_hooks.h"
+#include "stat.h"
 #include "svga.h"
 #include "text_object.h"
 #include "tile.h"
@@ -651,8 +653,26 @@ static int objectLoadAllInternal(File* stream)
     }
 
     if (gObjectFidsLength != objectCount) {
-        debugPrint("\nError loading objects: expected %d objects, read %d.\n", objectCount, gObjectFidsLength);
-        return -1;
+        // The elevation counts bound the reads. A stale total is recoverable
+        // when the parsed object lists account for the rest of the map file.
+        bool atEndOfFile;
+        if (stream->type == XFileType::GZFile) {
+            // The gzip backend cannot report the uncompressed file size.
+            atEndOfFile = fileReadChar(stream) == EOF && fileEof(stream);
+        } else {
+            long endOfObjects = fileTell(stream);
+            atEndOfFile = endOfObjects >= 0 && endOfObjects == fileGetSize(stream);
+        }
+        if (!atEndOfFile) {
+            debugPrint("\nError loading objects: expected %d objects, read %d before the end of the file.\n", objectCount, gObjectFidsLength);
+            return -1;
+        }
+
+        debugPrint("\nWarning loading objects: declared %d objects, read %d at end of file.\n", objectCount, gObjectFidsLength);
+        if (gObjectFidsLength == 0) {
+            internal_free(gObjectFids);
+            gObjectFids = nullptr;
+        }
     }
 
     _obj_rebuild_all_light();
@@ -3877,6 +3897,7 @@ static void objectDeallocate(Object** objectPtr)
     }
 
     _gmouse_remove_item_outline(*objectPtr);
+    critterRemoveStatOverride(*objectPtr);
 
     internal_free(*objectPtr);
 
@@ -3976,40 +3997,48 @@ static void _obj_insert(ObjectListNode* objectListNode)
         return;
     }
 
-    if (objectListNode->obj->tile == -1) {
+    const Object* inserted = objectListNode->obj;
+    if (inserted->tile == -1) {
         objectListNodePtr = &gObjectListHead;
     } else {
-        Art* art = nullptr;
-        CacheEntry* cacheHandle = nullptr;
+        const Art* insertedArt = nullptr;
+        CacheEntry* insertedArtHandle = nullptr;
 
-        objectListNodePtr = &(gObjectListHeadByTile[objectListNode->obj->tile]);
+        objectListNodePtr = &(gObjectListHeadByTile[inserted->tile]);
 
         while (*objectListNodePtr != nullptr) {
-            Object* obj = (*objectListNodePtr)->obj;
-            if (obj->elevation > objectListNode->obj->elevation) {
+            const Object* existing = (*objectListNodePtr)->obj;
+            if (existing->elevation > inserted->elevation) {
                 break;
             }
 
-            if (obj->elevation == objectListNode->obj->elevation) {
-                if ((obj->flags & OBJECT_FLAT) == OBJECT_NONE && (objectListNode->obj->flags & OBJECT_FLAT) != OBJECT_NONE) {
+            if (existing->elevation == inserted->elevation) {
+                const bool existingFlat = (existing->flags & OBJECT_FLAT) != OBJECT_NONE;
+                const bool insertedFlat = (inserted->flags & OBJECT_FLAT) != OBJECT_NONE;
+                if (!existingFlat && insertedFlat) {
                     break;
                 }
 
-                if ((obj->flags & OBJECT_FLAT) == (objectListNode->obj->flags & OBJECT_FLAT)) {
-                    bool v11 = false;
-                    CacheEntry* a2;
-                    Art* v12 = artLock(FrmId(obj), &a2);
-                    if (v12 != nullptr) {
-
-                        if (art == nullptr) {
-                            art = artLock(FrmId(objectListNode->obj), &cacheHandle);
+                if (existingFlat == insertedFlat && rotationIsValid(existing->rotation) && rotationIsValid(inserted->rotation)) {
+                    CacheEntry* existingArtHandle;
+                    const Art* existingArt = artLock(FrmId(existing->fid), &existingArtHandle);
+                    if (existingArt != nullptr) {
+                        if (insertedArt == nullptr) {
+                            insertedArt = artLock(FrmId(inserted->fid), &insertedArtHandle);
                         }
 
-                        // TODO: Incomplete.
+                        bool insertBefore = false;
+                        if (insertedArt != nullptr) {
+                            // Same-hex objects draw in ascending order of their offset sprite anchors.
+                            const std::int64_t insertedY = static_cast<std::int64_t>(inserted->y) + insertedArt->yOffsets[inserted->rotation];
+                            const std::int64_t existingY = static_cast<std::int64_t>(existing->y) + existingArt->yOffsets[existing->rotation];
+                            const std::int64_t insertedX = static_cast<std::int64_t>(inserted->x) + insertedArt->xOffsets[inserted->rotation];
+                            const std::int64_t existingX = static_cast<std::int64_t>(existing->x) + existingArt->xOffsets[existing->rotation];
+                            insertBefore = insertedY < existingY || (insertedY == existingY && insertedX < existingX);
+                        }
 
-                        artUnlock(a2);
-
-                        if (v11) {
+                        artUnlock(existingArtHandle);
+                        if (insertBefore) {
                             break;
                         }
                     }
@@ -4019,8 +4048,8 @@ static void _obj_insert(ObjectListNode* objectListNode)
             objectListNodePtr = &((*objectListNodePtr)->next);
         }
 
-        if (art != nullptr) {
-            artUnlock(cacheHandle);
+        if (insertedArt != nullptr) {
+            artUnlock(insertedArtHandle);
         }
     }
 

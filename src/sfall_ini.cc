@@ -16,10 +16,10 @@
 
 namespace fallout {
 
-// The max length of `fileName` chunk in the triplet.
+// Buffer size for the file name, including the terminator.
 static constexpr size_t kFileNameMaxSize = 63;
 
-// The max length of `section` chunk in the triplet.
+// Buffer size for the section name, including the terminator.
 static constexpr size_t kSectionMaxSize = 32;
 
 // Special .ini file names which are accessed without adding base path.

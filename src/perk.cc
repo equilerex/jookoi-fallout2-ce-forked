@@ -1088,8 +1088,7 @@ void perkAddEffect(Object* critter, Perk perk)
     PerkDescription* perkDescription = &(gPerkDescriptions[perk]);
 
     if (perkDescription->stat != -1) {
-        int value = critterGetBonusStat(critter, perkDescription->stat);
-        critterSetBonusStat(critter, perkDescription->stat, value + perkDescription->statModifier);
+        critterAdjustBonusStat(critter, perkDescription->stat, perkDescription->statModifier);
     }
 
     if (perk == PERK_HERE_AND_NOW) {
@@ -1107,8 +1106,7 @@ void perkAddEffect(Object* critter, Perk perk)
 
     if (perkDescription->maxRank == -1) {
         for (Stat stat = STAT_FIRST; stat < PRIMARY_STAT_COUNT; stat++) {
-            int value = critterGetBonusStat(critter, stat);
-            critterSetBonusStat(critter, stat, value + perkDescription->stats[stat]);
+            critterAdjustBonusStat(critter, stat, perkDescription->stats[stat]);
         }
     }
 }
@@ -1141,8 +1139,7 @@ void perkRemoveEffect(Object* critter, Perk perk)
     PerkDescription* perkDescription = &(gPerkDescriptions[perk]);
 
     if (perkDescription->stat != -1) {
-        int value = critterGetBonusStat(critter, perkDescription->stat);
-        critterSetBonusStat(critter, perkDescription->stat, value - perkDescription->statModifier);
+        critterAdjustBonusStat(critter, perkDescription->stat, -std::int64_t { perkDescription->statModifier });
     }
 
     if (perk == PERK_HERE_AND_NOW) {
@@ -1152,8 +1149,7 @@ void perkRemoveEffect(Object* critter, Perk perk)
 
     if (perkDescription->maxRank == -1) {
         for (Stat stat = STAT_FIRST; stat < PRIMARY_STAT_COUNT; stat++) {
-            int value = critterGetBonusStat(critter, stat);
-            critterSetBonusStat(critter, stat, value - perkDescription->stats[stat]);
+            critterAdjustBonusStat(critter, stat, -std::int64_t { perkDescription->stats[stat] });
         }
     }
 }

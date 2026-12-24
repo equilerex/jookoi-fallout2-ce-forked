@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
@@ -52,7 +53,6 @@
 #include "scheduler.h"
 #include "scripts.h"
 #include "settings.h"
-#include "sfall_config.h"
 #include "sfall_global_scripts.h"
 #include "sfall_metarules.h"
 #include "sfall_script_hooks.h"
@@ -553,6 +553,7 @@ static int wmInterfaceCenterOnParty();
 static void wmCheckGameEvents();
 static void wmClearRandomEncounterState();
 static bool wmTryMatchAreaContainingMapIdx(Map mapIdx, City* areaIdxPtr);
+static bool wmEncounterCheckDue();
 static int wmRndEncounterOccurred(Map* mapToLoadPtr);
 static int wmPartyFindCurSubTile();
 static int wmFindCurSubTileFromPos(int x, int y, SubtileInfo** subtilePtr);
@@ -1034,6 +1035,9 @@ static FrmImage _townFrmImage;
 static Map wmForceEncounterMapId = MAP_INVALID;
 static EncounterFlag wmForceEncounterFlags = ENCOUNTER_FLAG_NONE;
 static bool wmEncounterDetectionEnabled = true;
+static bool worldmapEncounterFix;
+static unsigned int worldmapEncounterRate;
+static unsigned int wmEncounterTravelUpdates;
 static int worldmapTravelDelay;
 static unsigned int wmLastTravelTick;
 static int worldmapTrailMarkers;
@@ -1462,6 +1466,10 @@ int wmWorldMap_init()
 
     // SFALL
     configGetBool(&gContentConfig, CONTENT_CONFIG_WORLDMAP_SECTION, "town_map_hotkeys_fix", &townMapHotkeysFix, true);
+    configGetBool(&gContentConfig, CONTENT_CONFIG_WORLDMAP_SECTION, "encounter_fix", &worldmapEncounterFix, false);
+    int encounterRate;
+    configGetInt(&gContentConfig, CONTENT_CONFIG_WORLDMAP_SECTION, "encounter_rate", &encounterRate, 5);
+    worldmapEncounterRate = static_cast<unsigned int>(encounterRate);
     configGetInt(&gContentConfig, CONTENT_CONFIG_WORLDMAP_SECTION, "travel_delay", &worldmapTravelDelay, 0);
     worldmapTravelDelay = std::clamp(worldmapTravelDelay, 0, 150);
     configGetInt(&gContentConfig, CONTENT_CONFIG_WORLDMAP_SECTION, "trail_markers", &worldmapTrailMarkers, 0);
@@ -1553,6 +1561,7 @@ static int wmGenDataInit()
 static int wmGenDataReset()
 {
     gDidMeetFrankHorrigan = false;
+    wmEncounterTravelUpdates = 0;
     wmGenData.currentSubtile = nullptr;
     wmGenData.dword_672E18 = 0;
     wmGenData.isWalking = false;
@@ -3298,7 +3307,7 @@ void wmSetRestOverride(int map, int elevation, bool canRest)
     auto result = wmRestOverrides.try_emplace(map, std::array<int8_t, 4> { -1, -1, -1, -1 });
     auto& levels = result.first->second;
     if (elevation == -1) {
-        std::fill_n(levels.begin(), ELEVATION_COUNT, canRest);
+        std::fill_n(levels.begin(), static_cast<std::size_t>(ELEVATION_COUNT), canRest);
     } else {
         levels[elevation] = canRest;
     }
@@ -3596,6 +3605,11 @@ static int wmWorldMapFunc(int a1)
         MouseButtonEvent mouseEvent = mouseGetEvent();
 
         if (wmGenData.isWalking && wmTravelTickDue(now)) {
+            if (worldmapEncounterFix) {
+                // Sfall counts one update even when car travel adds movement steps.
+                wmEncounterTravelUpdates++;
+            }
+
             wmPartyWalkingStep();
 
             if (wmGenData.isInCar) {
@@ -3887,15 +3901,9 @@ static int wmWorldMapFunc(int a1)
 // 0x4C056C wmCheckGameAreaEvents
 int wmCheckGameAreaEvents()
 {
-    // SFALL: DisableSpecialAreas removes the special handling of areas 45 and 46.
-    int disableSpecialAreas = 0;
-    if (gSfallConfigInitialized
-        && configGetInt(&gSfallConfig, SFALL_CONFIG_MISC_KEY, SFALL_CONFIG_DISABLE_SPECIAL_AREAS_KEY, &disableSpecialAreas)
-        && disableSpecialAreas != 0) {
-        return 0;
-    }
-
-    if (wmGenData.currentAreaId == CITY_FAKE_VAULT_13_A) {
+    bool disableSpecialAreas;
+    configGetBool(&gContentConfig, CONTENT_CONFIG_WORLDMAP_SECTION, "disable_special_areas", &disableSpecialAreas, false);
+    if (wmGenData.currentAreaId == CITY_FAKE_VAULT_13_A && !disableSpecialAreas) {
         // NOTE: Uninline.
         wmAreaSetVisibleState(CITY_FAKE_VAULT_13_A, CITY_STATE_UNKNOWN, true);
 
@@ -3927,18 +3935,35 @@ static void wmCheckGameEvents()
     _scriptsCheckGameEvents(nullptr, wmBkWin);
 }
 
+static bool wmEncounterCheckDue()
+{
+    if (worldmapEncounterFix) {
+        if (wmEncounterTravelUpdates < worldmapEncounterRate) {
+            return false;
+        }
+
+        wmEncounterTravelUpdates = 0;
+        return true;
+    }
+
+    unsigned int now = getTicks();
+    if (getTicksBetween(now, wmLastRndTime) < 1500) {
+        return false;
+    }
+
+    wmLastRndTime = now;
+    return true;
+}
+
 // 0x4C0634 wmRndEncounterOccurred
 static int wmRndEncounterOccurred(Map* mapToLoadPtr)
 {
     assert(mapToLoadPtr != nullptr);
     *mapToLoadPtr = MAP_INVALID;
 
-    unsigned int now = getTicks();
-    if (getTicksBetween(now, wmLastRndTime) < 1500) {
+    if (!wmEncounterCheckDue()) {
         return 0;
     }
-
-    wmLastRndTime = now;
 
     if (abs(wmGenData.oldWorldPosX - wmGenData.worldPosX) < 3) {
         return 0;
@@ -4855,7 +4880,11 @@ static bool wmGameTimeIncrement(int ticksToAdd)
     while (ticksToAdd != 0) {
         unsigned int gameTime = gameTimeGetTime();
         unsigned int nextEventTime = queueGetNextEventTime();
-        int ticksToNextEvent = nextEventTime >= gameTime ? ticksToAdd : nextEventTime - gameTime;
+        int ticksToNextEvent = ticksToAdd;
+        if (ticksToAdd > 0 && nextEventTime != 0) {
+            const unsigned int ticksUntilEvent = nextEventTime > gameTime ? nextEventTime - gameTime : 0;
+            ticksToNextEvent = static_cast<int>(std::min(ticksUntilEvent, static_cast<unsigned int>(ticksToAdd)));
+        }
         ticksToAdd -= ticksToNextEvent;
 
         gameTimeAddTicks(ticksToNextEvent);
@@ -4865,7 +4894,9 @@ static bool wmGameTimeIncrement(int ticksToAdd)
 
         wmInterfaceRefreshDate(true);
 
-        if (queueProcessEvents()) {
+        EventType interruption;
+        queueProcessEvents(&interruption);
+        if (interruption == EVENT_TYPE_POISON || _game_user_wants_to_quit != GAME_QUIT_REQUEST_NONE) {
             break;
         }
     }
@@ -5188,6 +5219,7 @@ static bool wmSelectLayout()
 static int wmInterfaceInit()
 {
     wmLastRndTime = getTicks();
+    wmEncounterTravelUpdates = 0;
 
     // SFALL: Fix default worldmap font.
     // CE: This setting affects only city names. In Sfall it's configurable via

@@ -615,6 +615,9 @@ namespace {
             return false;
         case ObjectDataField::Pid:
             if (!intDataValue(data, intValue)) return false;
+            if (object->pid != intValue) {
+                critterRemoveStatOverride(object);
+            }
             object->pid = intValue;
             return true;
         case ObjectDataField::Cid:
@@ -789,6 +792,7 @@ static void mf_display_stats(OpcodeContext& ctx);
 static void mf_draw_image(OpcodeContext& ctx);
 static void mf_draw_image_scaled(OpcodeContext& ctx);
 static void mf_encounter_detection(OpcodeContext& ctx);
+static void mf_exec_map_update_scripts(OpcodeContext& ctx);
 static void mf_get_combat_free_move(OpcodeContext& ctx);
 static void mf_get_cursor_mode(OpcodeContext& ctx);
 static void mf_get_flags(OpcodeContext& ctx);
@@ -807,7 +811,6 @@ static void mf_interface_art_draw(OpcodeContext& ctx);
 static void mf_interface_overlay(OpcodeContext& ctx);
 static void mf_interface_print(OpcodeContext& ctx);
 static void mf_add_trait(OpcodeContext& ctx);
-static void mf_exec_map_update_scripts(OpcodeContext& ctx);
 static void mf_get_current_inven_size(OpcodeContext& ctx);
 static void mf_get_map_enter_position(OpcodeContext& ctx);
 static void mf_set_dude_obj(OpcodeContext& ctx);
@@ -2010,11 +2013,6 @@ void mf_set_map_enter_position(OpcodeContext& ctx)
     mapSetEnteringLocation(elevation, enteringTile, rotation);
 }
 
-void mf_exec_map_update_scripts(OpcodeContext& ctx)
-{
-    scriptsExecMapUpdateProc();
-}
-
 void mf_get_current_inven_size(OpcodeContext& ctx)
 {
     Object* obj = ctx.arg(0).asObject();
@@ -2656,6 +2654,11 @@ static void mf_rest_option_msgs(OpcodeContext& ctx)
 static void mf_encounter_detection(OpcodeContext& ctx)
 {
     wmSetEncounterDetection(ctx.arg(0).asInt() != 0);
+}
+
+static void mf_exec_map_update_scripts(OpcodeContext&)
+{
+    scriptsExecMapUpdateProc();
 }
 
 static void mf_get_rest_on_map(OpcodeContext& ctx)

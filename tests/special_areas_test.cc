@@ -2,23 +2,22 @@
 //   -ffunction-sections -fdata-sections tests/special_areas_test.cc
 //   -Wl,-dead_strip -o /tmp/special_areas_test && /tmp/special_areas_test
 //
-// World map areas 45 and 46: swapped by the engine unless ddraw.ini sets
-// [Misc] DisableSpecialAreas.
+// World map areas 45 and 46: swapped by the engine unless game.cfg sets
+// [worldmap] disable_special_areas.
 #include "../src/worldmap.cc"
 
 #include <cassert>
 #include <cstdio>
 
-static int disableSpecialAreas;
+static bool disableSpecialAreas;
 
 namespace fallout {
-bool gSfallConfigInitialized = true;
-Config gSfallConfig;
+Config gContentConfig;
 FrmImage::FrmImage() { }
 FrmImage::~FrmImage() { }
 Object* gDude = nullptr;
 int perkGetRank(Object*, Perk) { return 0; }
-bool configGetInt(Config*, const char*, const char*, int* valuePtr)
+bool configGetBool(Config*, const char*, const char*, bool* valuePtr, bool)
 {
     *valuePtr = disableSpecialAreas;
     return true;
@@ -40,12 +39,12 @@ int main()
 
     areas[CITY_FAKE_VAULT_13_A].state = CITY_STATE_KNOWN;
     areas[CITY_FAKE_VAULT_13_B].state = CITY_STATE_UNKNOWN;
-    disableSpecialAreas = 1;
+    disableSpecialAreas = true;
     wmCheckGameAreaEvents();
     assert(areas[CITY_FAKE_VAULT_13_A].state == CITY_STATE_KNOWN);
     assert(areas[CITY_FAKE_VAULT_13_B].state == CITY_STATE_UNKNOWN);
 
-    disableSpecialAreas = 0;
+    disableSpecialAreas = false;
     wmCheckGameAreaEvents();
     assert(areas[CITY_FAKE_VAULT_13_A].state == CITY_STATE_UNKNOWN);
     assert(areas[CITY_FAKE_VAULT_13_B].state == CITY_STATE_KNOWN);

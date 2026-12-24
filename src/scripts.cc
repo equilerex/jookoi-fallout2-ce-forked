@@ -42,7 +42,6 @@
 #include "queue.h"
 #include "scan_unimplemented.h"
 #include "sfall_arrays.h"
-#include "sfall_config.h"
 #include "sfall_global_scripts.h"
 #include "sfall_script_hooks.h"
 #include "stat.h"
@@ -477,45 +476,39 @@ int gameTimeEventProcess(Object* obj, void* data)
 // 0x4A3690
 int _scriptsCheckGameEvents(GameMovie* moviePtr, int window)
 {
-    int disableArroyoEvents = 0;
-    if (gSfallConfigInitialized
-        && configGetInt(&gSfallConfig, SFALL_CONFIG_MISC_KEY, SFALL_CONFIG_DISABLE_ARROYO_EVENTS_KEY, &disableArroyoEvents)
-        && disableArroyoEvents != 0) {
-        if (moviePtr != nullptr) {
-            *moviePtr = MOVIE_INVALID;
-        }
-        return 0;
-    }
-
     GameMovie movie = MOVIE_INVALID;
     GameMovieFlags movieFlags = GameMovieFlags::FadeIn | GameMovieFlags::FadeOut | GameMovieFlags::PauseMusic;
     bool endgame = false;
     bool adjustRep = false;
 
-    int day = gGameTime / GAME_TIME_TICKS_PER_DAY;
+    bool disableArroyoEvents;
+    configGetBool(&gContentConfig, CONTENT_CONFIG_MISC_SECTION, "disable_arroyo_events", &disableArroyoEvents, false);
+    if (!disableArroyoEvents) {
+        int day = gGameTime / GAME_TIME_TICKS_PER_DAY;
 
-    if (gameGetGlobalVar(GVAR_ENEMY_ARROYO)) {
-        movie = MOVIE_AFAILED;
-        movieFlags = GameMovieFlags::FadeIn | GameMovieFlags::StopMusic;
-        endgame = true;
-    } else {
-        if (day >= gMovieTimerArtimer4 || gameGetGlobalVar(GVAR_FALLOUT_2) >= 3) {
-            movie = MOVIE_ARTIMER4;
-            if (!gameMovieIsSeen(MOVIE_ARTIMER4)) {
+        if (gameGetGlobalVar(GVAR_ENEMY_ARROYO)) {
+            movie = MOVIE_AFAILED;
+            movieFlags = GameMovieFlags::FadeIn | GameMovieFlags::StopMusic;
+            endgame = true;
+        } else {
+            if (day >= gMovieTimerArtimer4 || gameGetGlobalVar(GVAR_FALLOUT_2) >= 3) {
+                movie = MOVIE_ARTIMER4;
+                if (!gameMovieIsSeen(MOVIE_ARTIMER4)) {
+                    adjustRep = true;
+                    wmAreaSetVisibleState(CITY_ARROYO, CITY_STATE_UNKNOWN, true);
+                    wmAreaSetVisibleState(CITY_DESTROYED_ARROYO, CITY_STATE_KNOWN, true);
+                    wmAreaMarkVisitedState(CITY_DESTROYED_ARROYO, VisitedState::Visited);
+                }
+            } else if (day >= gMovieTimerArtimer3 && gameGetGlobalVar(GVAR_FALLOUT_2) != 3) {
                 adjustRep = true;
-                wmAreaSetVisibleState(CITY_ARROYO, CITY_STATE_UNKNOWN, true);
-                wmAreaSetVisibleState(CITY_DESTROYED_ARROYO, CITY_STATE_KNOWN, true);
-                wmAreaMarkVisitedState(CITY_DESTROYED_ARROYO, VisitedState::Visited);
+                movie = MOVIE_ARTIMER3;
+            } else if (day >= gMovieTimerArtimer2 && gameGetGlobalVar(GVAR_FALLOUT_2) != 3) {
+                adjustRep = true;
+                movie = MOVIE_ARTIMER2;
+            } else if (day >= gMovieTimerArtimer1 && gameGetGlobalVar(GVAR_FALLOUT_2) != 3) {
+                adjustRep = true;
+                movie = MOVIE_ARTIMER1;
             }
-        } else if (day >= gMovieTimerArtimer3 && gameGetGlobalVar(GVAR_FALLOUT_2) != 3) {
-            adjustRep = true;
-            movie = MOVIE_ARTIMER3;
-        } else if (day >= gMovieTimerArtimer2 && gameGetGlobalVar(GVAR_FALLOUT_2) != 3) {
-            adjustRep = true;
-            movie = MOVIE_ARTIMER2;
-        } else if (day >= gMovieTimerArtimer1 && gameGetGlobalVar(GVAR_FALLOUT_2) != 3) {
-            adjustRep = true;
-            movie = MOVIE_ARTIMER1;
         }
     }
 

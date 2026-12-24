@@ -4,7 +4,7 @@ Parity work tracker for `jookoi-fallout2-ce-forked`. Modder-facing feature statu
 
 ## Reference Checkpoints
 
-- **Upstream CE baseline (`main`):** `2577e1cc` (includes upstream PRs through `#972`: `stop_game`/`resume_game`, `set_skill_max`, pickpocket modifiers, map rest overrides, `set_pipboy_available`, owned and selectable fake perks, custom elevators, HRP `.edg` scroll blockers)
+- **Upstream CE baseline (`main`):** `b9d180c2` (upstream PRs through `#1001`). Where CE and the fork cover the same feature, CE's version is used, see [BEHAVIOUR_DECISIONS.md](BEHAVIOUR_DECISIONS.md)
 - **sfall reference commit:** `8d163933`
 - **Compatibility model:** one-way superset (`sfall` is a subset of this CE fork). Standard Fallout 2 and sfall mods run identically here. Reverse portability of fork-exclusive features back to sfall is out of scope.
 - **License rule:** `sfall` is GPL-3.0 and `fallout2-ce` is Sustainable Use License. Read sfall only to confirm behavior, then write clean-room code in CE.
@@ -39,7 +39,7 @@ Silent or fatal differences where scripts compile on both engines or abort immed
 | S1-11 | `game_loaded()` in non-global scripts | Always returns `1` on every call | Match sfall per-script load tracking | `implemented` | Yes | pending | `3384d67e` |
 | S1-12 | Temporary array cleanup timing | Cleared during the main script-processing turn | Also clear after the global-script pass | `implemented` | Check | pending | `95ee059e` |
 | S1-13 | `op_set_obj_visibility` during load/save | Logs error and skips visibility change (`FINDINGS.md` F009) | Verify exact sfall/vanilla behavior and align | `planned` | Check | pending | - |
-| S1-14 | `DisableArroyoEvents` / `DisableSpecialAreas` | Missing config switches | Both config switches implemented in `[Misc]`. `DisableSpecialAreas` switches off the area 45 and 46 handling | `implemented` | Yes | pending | `e4357228`, `9c5daadf`, `2fd36d0b` |
+| S1-14 | `DisableArroyoEvents` / `DisableSpecialAreas` | Missing config switches | CE's version: `game.cfg` `[misc] disable_arroyo_events` and `[worldmap] disable_special_areas`, migrated once from `ddraw.ini` | `implemented` | Yes | pending | `e4357228`, `9c5daadf`, `2fd36d0b` |
 
 ---
 

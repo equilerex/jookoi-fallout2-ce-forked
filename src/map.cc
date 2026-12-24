@@ -42,6 +42,7 @@
 #include "settings.h"
 #include "sfall_callbacks.h"
 #include "sfall_metarules.h"
+#include "stat.h"
 #include "svga.h"
 #include "text_object.h"
 #include "tile.h"
@@ -1667,6 +1668,7 @@ int _map_save_in_game(bool isLeavingMap)
     if (isLeavingMap) {
         gMapHeader.name[0] = '\0';
         _obj_remove_all();
+        critterClearStatOverrides();
         _proto_remove_all();
         _square_reset();
         gameTimeScheduleUpdateEvent();

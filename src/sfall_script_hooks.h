@@ -369,7 +369,7 @@ bool scriptHooks_CombatTurnEnd(Object* critter, int turnResult, bool reloadedDur
 void scriptHooks_CombatTurnCombatEnd(Object* critter);
 PerceptionResult scriptHooks_WithinPerception(Object* watcher, Object* target, PerceptionType type, PerceptionResult result);
 int scriptHooks_CalcApCost(Object* critter, HitMode hitMode, bool aiming, int actionPoints, Object* weapon);
-int scriptHooks_MoveCost(Object* critter, int distance, int actionPoints);
+int scriptHooks_MoveCost(Object* critter, int distance, int actionPoints, int destination = -1);
 Object* scriptHooks_HexMoveBlocking(Object* excludeObj, int tile, MapElevation elevation, Object* blockingObj);
 Object* scriptHooks_HexAiBlocking(Object* excludeObj, int tile, MapElevation elevation, Object* blockingObj);
 Object* scriptHooks_HexShootBlocking(Object* excludeObj, int tile, MapElevation elevation, Object* blockingObj);
